@@ -136,6 +136,21 @@ pub struct KgTodo {
     pub limit: usize,
 }
 
+/// A page of a namespace's chunks, in the order they were stored: those after `after` (a `vid` an earlier page ended
+/// with), at most `limit`
+#[derive(Debug, Deserialize)]
+pub struct Chunks {
+    pub namespace: String,
+    #[serde(default)]
+    pub after: i64,
+    #[serde(default = "hundred")]
+    pub limit: usize,
+}
+
+fn hundred() -> usize {
+    100
+}
+
 #[derive(Debug, Deserialize)]
 pub struct KgSearch {
     pub query: String,
@@ -184,6 +199,12 @@ impl Check for Search {
 impl Check for KgTodo {
     fn check(&self) -> Result<(), String> {
         within("limit", self.limit, 1, 1000)
+    }
+}
+
+impl Check for Chunks {
+    fn check(&self) -> Result<(), String> {
+        within("limit", self.limit, 1, 10000)
     }
 }
 

@@ -465,6 +465,30 @@ async fn kg_todo_and_done() {
 }
 
 #[tokio::test]
+async fn chunks_page_by_page() {
+    let api = api!("chunks");
+    let it = api.ns("it");
+    api.upsert("it", docs("book:k8s.md#Pod", &BOOK[..3])).await;
+    let first = api.post("/chunks", json!({"namespace": it, "limit": 2})).await;
+    assert_eq!(
+        ids(first["chunks"].as_array().unwrap()),
+        ["book:k8s.md#Pod#0", "book:k8s.md#Pod#1"]
+    );
+    assert_eq!(
+        (first["total"].as_i64(), first["chunks"][0]["text"].as_str()),
+        (Some(3), Some(BOOK[0]))
+    );
+    let rest = api
+        .post("/chunks", json!({"namespace": it, "after": first["next"]}))
+        .await;
+    assert_eq!(ids(rest["chunks"].as_array().unwrap()), ["book:k8s.md#Pod#2"]);
+    let end = api
+        .post("/chunks", json!({"namespace": it, "after": rest["next"]}))
+        .await;
+    assert!(end["chunks"].as_array().unwrap().is_empty() && end["next"].is_null());
+}
+
+#[tokio::test]
 async fn api_key_and_health() {
     let api = api!("auth");
     assert_eq!(api.get_with_key("/namespaces", None).await.0, 401);

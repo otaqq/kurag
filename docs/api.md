@@ -13,6 +13,7 @@ Every route but `/health` (and the graph view under `/ui`, which has its own log
 | `POST /search` | vector, text or hybrid search, with graph expansion and the knowledge graph |
 | `POST /kg/upsert` | add entities, relations and mentions; mark chunks extracted |
 | `POST /kg/todo` | chunks not extracted yet |
+| `POST /chunks` | a namespace's chunks page by page, in the order they were stored |
 | `POST /kg/delete` | delete what was learned from chunks, by id prefix |
 | `POST /kg/search` | entities named in a query and the relations around them |
 | `POST /rebuild` | rebuild the vector index of one or all namespaces |
@@ -137,6 +138,17 @@ Answer: `{"namespace": "notes", "entities": 120, "relations": 300, "mentions": 4
 Answer: `{"namespace": "notes", "chunks": [{"id": "...", "source": "...", "text": "..."}], "remaining": 9616}`.
 `limit` 1..1000. A namespace that does not exist is 404.
 
+## POST /chunks
+
+```json
+{"namespace": "notes", "after": 0, "limit": 100}
+```
+
+Answer: `{"namespace": "notes", "chunks": [{"vid": 1, "id": "...", "source": "...", "text": "..."}], "next": 1,
+"total": 9616}`. The chunks in the order they were stored, after `after` (the `next` of the page before, 0 for the first);
+`next` is null when none is left. `limit` 1..10000. A namespace that does not exist is 404. For reading a shelf's text
+as a whole, e.g. as a corpus to train a model on.
+
 ## POST /kg/delete
 
 `{"namespace": "notes", "prefix": "notes:a.md#"}` (or `prefixes`). Deletes relations and mentions learned from those
@@ -169,7 +181,7 @@ Errors are `{"detail": "message"}` with:
 |---|---|
 | 400 | bad namespace name; vectors of other dimensions than the namespace's (another embedding model) |
 | 401 | missing or wrong `X-API-Key` |
-| 404 | `/kg/todo` or `/rebuild` of a namespace that does not exist |
+| 404 | `/kg/todo`, `/chunks` or `/rebuild` of a namespace that does not exist |
 | 415 | no `Content-Type: application/json` |
 | 422 | a value out of range (`limit`, `graph`, `kg`, `depth`), `kg` without `mode: hybrid`, or JSON with missing or wrong fields (400 when it does not parse) |
 | 500 | the database or the files failed |

@@ -146,6 +146,22 @@ pub fn todo(db: &Connection, limit: usize) -> rusqlite::Result<(Vec<TodoChunk>, 
     Ok((chunks, total))
 }
 
+/// A page of chunks in the order they were stored (by vid): those after `after`, at most `limit`, each with its vid;
+/// and how many chunks the namespace has in all.
+pub fn page(db: &Connection, after: i64, limit: usize) -> rusqlite::Result<(Vec<serde_json::Value>, i64)> {
+    let mut st = db.prepare("select vid, id, source, text from chunks where vid > ?1 order by vid limit ?2")?;
+    let chunks = st
+        .query_map(rusqlite::params![after, limit as i64], |r| {
+            Ok(
+                serde_json::json!({"vid": r.get::<_, i64>(0)?, "id": r.get::<_, String>(1)?,
+                "source": r.get::<_, String>(2)?, "text": r.get::<_, String>(3)?}),
+            )
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let total = db.query_row("select count(*) from chunks", [], |r| r.get(0))?;
+    Ok((chunks, total))
+}
+
 pub fn counts(db: &Connection) -> rusqlite::Result<KgCounts> {
     let n = |t: &str| db.query_row(&format!("select count(*) from {t}"), [], |r| r.get::<_, i64>(0));
     Ok(KgCounts {
@@ -333,4 +349,36 @@ pub fn chunks_mentioning(db: &Connection, eids: &[i64]) -> rusqlite::Result<Vec<
         Ok((r.get(0)?, r.get::<_, i64>(1)? as usize))
     })?
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunks_come_page_by_page_in_the_order_they_were_stored() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "create table chunks(vid integer primary key, id text unique not null, section text not null,
+               source text not null default '', text text not null);",
+        )
+        .unwrap();
+        for i in 1..=5 {
+            db.execute(
+                "insert into chunks(id, section, source, text) values (?1, 's', 'doc', ?2)",
+                rusqlite::params![format!("c{i}"), format!("text {i}")],
+            )
+            .unwrap();
+        }
+        let (first, total) = page(&db, 0, 2).unwrap();
+        assert_eq!(total, 5);
+        assert_eq!((first.len(), first[1]["id"].as_str()), (2, Some("c2")));
+        let after = first[1]["vid"].as_i64().unwrap();
+        let (rest, _) = page(&db, after, 10).unwrap();
+        assert_eq!(
+            rest.iter().map(|c| c["text"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["text 3", "text 4", "text 5"]
+        );
+        assert!(page(&db, 5, 10).unwrap().0.is_empty());
+    }
 }

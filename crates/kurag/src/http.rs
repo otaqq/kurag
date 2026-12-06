@@ -94,6 +94,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/search", post(search_route))
         .route("/kg/upsert", post(kg_upsert))
         .route("/kg/todo", post(kg_todo))
+        .route("/chunks", post(chunks))
         .route("/kg/delete", post(kg_delete))
         .route("/kg/search", post(kg_search))
         .route("/rebuild", post(rebuild))
@@ -266,6 +267,23 @@ async fn kg_todo(State(app): S, Json(req): Json<KgTodo>) -> Answer<Value> {
         let (chunks, remaining) = kg::todo(&ns.lock().db, req.limit)?;
         Ok(Json(
             json!({"namespace": req.namespace, "chunks": chunks, "remaining": remaining}),
+        ))
+    })
+    .await
+}
+
+/// A namespace's chunks page by page, in the order they were stored (e.g. to take a shelf's text as a corpus)
+async fn chunks(State(app): S, Json(req): Json<Chunks>) -> Answer<Value> {
+    let req = checked(req)?;
+    blocking(move || {
+        let ns = app
+            .store
+            .get(&req.namespace, false)?
+            .ok_or_else(|| not_found(format!("no namespace {}", req.namespace)))?;
+        let (chunks, total) = kg::page(&ns.lock().db, req.after, req.limit)?;
+        let next = chunks.last().and_then(|c| c["vid"].as_i64());
+        Ok(Json(
+            json!({"namespace": req.namespace, "chunks": chunks, "next": next, "total": total}),
         ))
     })
     .await
