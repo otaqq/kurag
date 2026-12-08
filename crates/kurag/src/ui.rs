@@ -1,7 +1,8 @@
-//! The graph view (`ui/`, built into the binary with the feature "ui"): the sections of a namespace and the
-//! similarity links between them, drawn around one section at a time, each labelled with its keywords
-//! (`sections.rs`). Served under `/ui` behind a Basic login (`UI_USER`, `UI_PASSWORD`); there is no `/ui` without
-//! a password. The routes are those of txtai-kura's graph view.
+//! The browser view (`ui/`, built into the binary with the feature "ui"): a frame with a side menu (`app.mjs`) and
+//! its pages. The graph page (`graph.mjs`) draws the sections of a namespace and the similarity links between them,
+//! around one section at a time, each labelled with its keywords (`sections.rs`); its JSON routes are those of
+//! txtai-kura's graph view. Served under `/ui` behind a Basic login (`UI_USER`, `UI_PASSWORD`); there is no `/ui`
+//! without a password.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,9 +26,14 @@ use crate::store::Namespace;
 type S = State<Arc<App>>;
 
 const INDEX: &str = include_str!("../../../ui/index.html");
-const APP_JS: &str = include_str!("../../../ui/app.js");
+const APP: &str = include_str!("../../../ui/app.mjs");
+const GRAPH: &str = include_str!("../../../ui/graph.mjs");
 const STYLE: &str = include_str!("../../../ui/style.css");
 const CYTOSCAPE: &str = include_str!("../../../ui/vendor/cytoscape.min.js");
+const PREACT: &str = include_str!("../../../ui/vendor/preact.mjs");
+const PREACT_HOOKS: &str = include_str!("../../../ui/vendor/preact-hooks.mjs");
+const HTM: &str = include_str!("../../../ui/vendor/htm.mjs");
+const JS: &str = "text/javascript; charset=utf-8";
 
 /// The `/ui` routes, None when no password is set.
 pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
@@ -35,12 +41,13 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
     Some(
         Router::new()
             .route("/ui", get(|| file(INDEX, "text/html; charset=utf-8")))
-            .route("/ui/app.js", get(|| file(APP_JS, "text/javascript; charset=utf-8")))
+            .route("/ui/app.mjs", get(|| file(APP, JS)))
+            .route("/ui/graph.mjs", get(|| file(GRAPH, JS)))
             .route("/ui/style.css", get(|| file(STYLE, "text/css; charset=utf-8")))
-            .route(
-                "/ui/vendor/cytoscape.min.js",
-                get(|| file(CYTOSCAPE, "text/javascript; charset=utf-8")),
-            )
+            .route("/ui/vendor/cytoscape.min.js", get(|| file(CYTOSCAPE, JS)))
+            .route("/ui/vendor/preact.mjs", get(|| file(PREACT, JS)))
+            .route("/ui/vendor/preact-hooks.mjs", get(|| file(PREACT_HOOKS, JS)))
+            .route("/ui/vendor/htm.mjs", get(|| file(HTM, JS)))
             .route("/ui/namespaces", get(namespaces))
             .route("/ui/search/{namespace}", get(search))
             .route("/ui/hubs/{namespace}", get(hubs))

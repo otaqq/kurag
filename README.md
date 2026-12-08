@@ -16,7 +16,7 @@ Tested with Japanese and English text, hundreds of thousands of chunks.
   extracted yet (`/kg/todo`), `/kg/search`, and `kg: n` in hybrid search to bring in chunks the graph reaches.
 - **Replaceable engines**: chunks, full text and graphs live in SQLite; the vector index can be kept in memory or
   handed to txtai (faiss) or HelixDB; graphs can be walked in SQLite or in HelixDB.
-- **Graph view**: `/ui`, a read-only browser view of sections and their links.
+- **Browser view**: `/ui`, a read-only view with a side menu; its graph page draws sections and their links.
 - **kurag-sync**: reads git repositories, folders and shelves of books (Markdown, text, PDF via `pdftotext`, EPUB),
   splits them into sections, pages and chapters, and sends only what changed; also runs knowledge-graph extraction
   with any OpenAI-compatible LLM API.
@@ -129,5 +129,5 @@ then `KURAG_URL=http://localhost:9650 KURAG_API_KEY=... cargo test -p kurag-cont
 
 ## License
 
-Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). The graph view bundles Cytoscape.js (MIT, its notice is kept in
-`ui/vendor/cytoscape.min.js`).
+Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). The browser view bundles Preact (MIT), htm (Apache-2.0) and
+Cytoscape.js (MIT); see [ui/vendor/README.md](ui/vendor/README.md).

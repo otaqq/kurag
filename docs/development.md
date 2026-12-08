@@ -10,7 +10,7 @@ Cargo.toml            workspace (edition 2024, Apache-2.0)
 crates/kurag-core/    library: tokenizer, scores, ids and namespaces, API types
 crates/kurag/         the server (axum, rusqlite with bundled SQLite), and the import / recall tools
 crates/kurag-sync/    the client: sources -> chunks -> server (run, status, shelves, text), knowledge graph extraction
-ui/                   the graph view: plain HTML/JS/CSS built into the server (cargo feature "ui"); ui/vendor/ holds Cytoscape.js
+ui/                   the browser view: plain HTML/CSS/ES modules built into the server (cargo feature "ui"); ui/vendor/ holds Preact, htm and Cytoscape.js
 tests/contract/       black-box HTTP tests, fake-embed (a stand-in embedding API) and compare (two servers side by side)
 backends/txtai/       kurag-txtai: txtai's ANN behind a small HTTP API (Python), own Dockerfile
 docker/               Dockerfile (image, binaries) and compose.yaml

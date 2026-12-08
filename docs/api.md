@@ -187,8 +187,9 @@ Errors are `{"detail": "message"}` with:
 | 500 | the database or the files failed |
 | 502 | the embedding API or the external vector index failed (the request can be repeated) |
 
-## Graph view
+## Browser view
 
-With `UI_PASSWORD` set, `/ui` serves a read-only browser view (Basic login with `UI_USER` / `UI_PASSWORD`): search,
-hub sections, sections linked to one, the text of a section. Its JSON routes (`/ui/namespaces`, `/ui/search/<ns>`,
+With `UI_PASSWORD` set, `/ui` serves a read-only browser view (Basic login with `UI_USER` / `UI_PASSWORD`). Its
+pages are addressed as `/ui#/<page>/<id>` (for example `/ui#/graph/<ns>`). The graph page shows search, hub
+sections, sections linked to one and the text of a section. Its JSON routes (`/ui/namespaces`, `/ui/search/<ns>`,
 `/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`) are for that page and may change between versions.

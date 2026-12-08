@@ -15,9 +15,9 @@ and section labels"). It passes the contract tests, as txtai-kura does. Differen
 - **Settings from the environment only** (`LISTEN`, `DATA_DIR`, `API_KEY`, `EMBED_URL`, `EMBED_MODEL`,
   `EMBED_API_KEY`, `EMBED_BATCH`, `EDGE_NEIGHBOURS`, `EDGE_MIN`, `VECTOR_BACKEND`, `VECTOR_URL`, `GRAPH_BACKEND`,
   `GRAPH_URL`, `UI_USER`, `UI_PASSWORD`); the TOML file comes later. Without `UI_PASSWORD` there is no `/ui`.
-- **The UI is plain files** (`ui/`: HTML, JavaScript, CSS and Cytoscape.js 3.30.2 in `ui/vendor/`), built into the
-  binary with the cargo feature `ui` (on by default), behind a Basic login. No build step and no request to a CDN.
-  It is read-only: search, hubs, sections around one, the text of a section; the knowledge-graph view comes later.
+- **The UI is plain files** (`ui/`: HTML, CSS, ES modules, and in `ui/vendor/` Preact 11.2.0 with htm 3.1.1 and
+  Cytoscape.js 3.30.2), built into the binary with the cargo feature `ui` (on by default), behind a Basic login. No
+  build step and no request to a CDN. It is read-only. See "Browser view" below.
 - **The backend trait covers the vector index** (`backend.rs`, `RemoteIndex`): `VECTOR_BACKEND=memory` (default)
   is exact search over 8-bit vectors in memory (`vectors.rs`: a range per dimension learned from the vectors, as in
   faiss's SQ8; loaded from the float16 copies in `kurag.db` when a namespace opens, learned again on `/rebuild`
@@ -296,6 +296,27 @@ file was read, PDF and EPUB text from a copy of the same cache): both dry runs l
 (the books not sent yet), line for line, with no error. Without the cache, the text of all 13 EPUB files and of
 40 PDF files picked at random was the same as Python's. Reading every file took 2 min 57 s (Python 9 min 31 s).
 
+## Browser view
+
+`/ui` is one page (`ui/index.html`) that loads `ui/app.mjs`, written in Preact with htm templates (no build step;
+an import map points `preact` and `htm` at `ui/vendor/`). The frame is the same as in tasukeai and dojou:
+
+- a sticky header (name, the current page, language), a sticky footer (namespaces and chunks on this server), and a
+  side menu between them; below 800 px the menu folds into a bar above the page;
+- pages addressed by the hash, `#/<page>/<id>`, so the browser's back button and links work, and every path is
+  relative to `/ui` so the view works behind a path prefix;
+- English and Japanese words (the browser's language, or the one chosen in the header, kept in `localStorage`);
+- one line under the header of each page saying what the page is for.
+
+Menu: Home, Search, Graph (Find); Sources, Namespaces (Knowledge); Jobs, Settings (Run). Home shows the number of
+namespaces and chunks, Namespaces lists them with a link to their graph, Graph is the graph view (search.md, "Graph
+view and section labels"). Search, Sources, Jobs and Settings are planned and say so. The header shows no scope and
+the footer no jobs yet: the server has neither a scope nor a jobs API, and an empty field is not shown.
+
+The graph page keeps its own DOM: `ui/graph.mjs` exports `mount(el, { namespace, t, choose })`, which builds the
+page inside `el` and draws with Cytoscape.js; the frame mounts it, tells it when the address names another namespace
+(`show`), and is told when a namespace is picked inside it (`choose`, which rewrites the address).
+
 ## Layout
 
 Same layout as other Rust services by the same author:
@@ -305,8 +326,8 @@ Cargo.toml            workspace
 crates/kurag-core/    library
 crates/kurag/         server + CLI
 crates/kurag-sync/    client: sources -> chunks -> server (run, status, shelves), knowledge graph extraction
-ui/                   kurag-ui: the graph view, plain files built into the server (feature "ui", served
-                      at /ui); ui/vendor/ holds Cytoscape.js
+ui/                   kurag-ui: the browser view, plain files built into the server (feature "ui", served
+                      at /ui); ui/vendor/ holds Preact, htm and Cytoscape.js
 tests/contract/       black-box HTTP tests (run against any server with this API) and fake-embed, the
                       stand-in embedding API they need (design.md, "Contract tests")
 docs/                 design, architecture, search, api, configuration, deployment, operations, development
