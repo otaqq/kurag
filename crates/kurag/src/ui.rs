@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use base64::Engine;
 use kurag_core::ids;
@@ -53,6 +53,11 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             .route("/ui/hubs/{namespace}", get(hubs))
             .route("/ui/around/{namespace}", get(around))
             .route("/ui/section/{namespace}", get(section))
+            .route("/ui/sources", get(crate::http::sources_view))
+            .route(
+                "/ui/sources/{name}",
+                put(crate::http::source_override).delete(crate::http::source_reset),
+            )
             .route_layer(middleware::from_fn_with_state(app, login)),
     )
 }

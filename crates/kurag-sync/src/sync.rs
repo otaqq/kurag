@@ -552,6 +552,32 @@ impl Rag {
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
+    /// Sends the sources of the file (`PUT /sources`) and gets back the screen's changes to them.
+    pub fn sources(&self, body: &Value) -> Result<Map<String, Value>, Fail> {
+        let url = format!("{}/sources", self.url);
+        let r = self
+            .http
+            .put(&url)
+            .json(body)
+            .header("X-API-Key", &self.key)
+            .send()
+            .map_err(|e| Fail::Net(format!("{url}: {e}")))?;
+        let status = r.status();
+        let text = r.text().map_err(|e| Fail::Net(format!("{url}: {e}")))?;
+        if !status.is_success() {
+            return Err(Fail::Http(format!(
+                "HTTP {} {}",
+                status.as_u16(),
+                text.chars().take(200).collect::<String>()
+            )));
+        }
+        let v: Value = serde_json::from_str(&text).map_err(|e| Fail::Http(format!("{url}: {e}")))?;
+        Ok(v.get("overrides")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default())
+    }
+
     fn upsert(&self, ns: &str, docs: &[Value]) -> Result<(), Fail> {
         for batch in docs.chunks(BATCH) {
             self.call("/upsert", Some(&json!({"namespace": ns, "documents": batch})))?;

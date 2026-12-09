@@ -306,16 +306,43 @@ an import map points `preact` and `htm` at `ui/vendor/`). The frame is the same 
 - pages addressed by the hash, `#/<page>/<id>`, so the browser's back button and links work, and every path is
   relative to `/ui` so the view works behind a path prefix;
 - English and Japanese words (the browser's language, or the one chosen in the header, kept in `localStorage`);
+- a scope in the header when the sources file has `walls`: outside the walls, or one wall. Namespaces and sources
+  behind another wall are hidden (one login sees every scope: this keeps them apart on the screen only);
 - one line under the header of each page saying what the page is for.
 
 Menu: Home, Search, Graph (Find); Sources, Namespaces (Knowledge); Jobs, Settings (Run). Home shows the number of
 namespaces and chunks, Namespaces lists them with a link to their graph, Graph is the graph view (search.md, "Graph
-view and section labels"). Search, Sources, Jobs and Settings are planned and say so. The header shows no scope and
-the footer no jobs yet: the server has neither a scope nor a jobs API, and an empty field is not shown.
+view and section labels"), Sources lists the sources and edits one (below). Search, Jobs and Settings are planned
+and say so. The footer shows no jobs yet: the server
+has no jobs API, and an empty field is not shown.
 
 The graph page keeps its own DOM: `ui/graph.mjs` exports `mount(el, { namespace, t, choose })`, which builds the
 page inside `el` and draws with Cytoscape.js; the frame mounts it, tells it when the address names another namespace
 (`show`), and is told when a namespace is picked inside it (`choose`, which rewrites the address).
+
+### Sources on the screen
+
+```mermaid
+sequenceDiagram
+  participant S as kurag-sync
+  participant K as kurag (server.db)
+  participant U as browser (/ui#/sources)
+  S->>K: PUT /sources (sources.toml + .local, as JSON)
+  K-->>S: overrides {name: {key: value | null}}
+  S->>S: lay them over the file, then run
+  U->>K: GET /ui/sources
+  U->>K: PUT /ui/sources/<name> (keys) or DELETE (back to the file)
+```
+
+The server keeps two tables in `DATA_DIR/server.db` (a file, so it is never taken for a namespace folder):
+`sources_base` (the last sources kurag-sync sent, one row) and `source_override` (one JSON object per source name).
+Only kurag-sync reads files, so the server cannot check a path or a folder; it checks names, keys, `enabled` and
+that a new source has a type kurag-sync reads. kurag-sync applies the changes before its own checks, so a change
+that kurag-sync refuses (a namespace across a wall, a bad schedule) fails there, as it would in the file.
+serde_json keeps key order (`preserve_order`) on both sides, because a `[source.map]` is read in its order.
+
+The editor shows text values as text, true/false as a box, and the rest as JSON. Saving the file's own value, or
+"Back to TOML", drops that key from the changes, so the changes stay the smallest set.
 
 ## Layout
 

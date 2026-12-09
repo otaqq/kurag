@@ -1,6 +1,6 @@
 // The graph page: the sections of a namespace and the similarity links between them, drawn with Cytoscape.js around
 // one section at a time. Plain DOM, mounted into the frame's main area by app.mjs: mount(el, { namespace, t, choose })
-// returns { show(namespace), destroy() }. Its JSON routes are relative to /ui, so the page works behind a path prefix.
+// returns { show(namespace), destroy() }. visible(namespace) leaves out the namespaces of another scope. Its JSON routes are relative to /ui, so the page works behind a path prefix.
 
 const dark = matchMedia("(prefers-color-scheme: dark)").matches;
 const narrow = () => matchMedia("(max-width: 700px)").matches;
@@ -45,7 +45,7 @@ const TEMPLATE = `
   <div class="g-side" data-r="side"><button data-r="close">×</button><button data-r="around"></button><h2 data-r="title"></h2><div class="g-src" data-r="src"></div><pre data-r="text"></pre></div>
 </div>`;
 
-export function mount(el, { namespace: wanted, t, choose: told }) {
+export function mount(el, { namespace: wanted, t, choose: told, visible = () => true }) {
   el.innerHTML = TEMPLATE;
   const $ = (r) => el.querySelector(`[data-r="${r}"]`);
   let cy, data, center = "", shown = null;  // center: the section drawn around; shown: the section in the side panel
@@ -341,7 +341,7 @@ export function mount(el, { namespace: wanted, t, choose: told }) {
   }
 
   const ready = (async () => {
-    namespaces = await getJSON("ui/namespaces");
+    namespaces = Object.fromEntries(Object.entries(await getJSON("ui/namespaces")).filter(([a]) => visible(a)));
     if (gone) return;
     root = buildTree(Object.keys(namespaces));
     setMode(store("kurag-mode") === "crumbs" ? "crumbs" : "tree");

@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use kurag_core::{ids, types::*};
 use serde_json::{Map, Value, json};
@@ -21,6 +21,7 @@ pub struct App {
     pub cfg: Config,
     pub store: Store,
     pub embed: Embedder,
+    pub sources: crate::sources::Sources,
 }
 
 type S = State<Arc<App>>;
@@ -98,6 +99,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/kg/delete", post(kg_delete))
         .route("/kg/search", post(kg_search))
         .route("/rebuild", post(rebuild))
+        .route("/sources", get(sources_view).put(sources_base))
+        .route("/sources/{name}", put(source_override).delete(source_reset))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     #[allow(unused_mut)]
     let mut routes = Router::new().route("/health", get(health)).merge(api);
@@ -106,6 +109,42 @@ pub fn router(app: Arc<App>) -> Router {
         routes = routes.merge(ui);
     }
     routes.with_state(app)
+}
+
+/// Every source: the TOML kurag-sync sent, the changes made on the screen, and the two laid over each other.
+pub(crate) async fn sources_view(State(app): S) -> Answer<Value> {
+    blocking(move || Ok(Json(app.sources.view()?))).await
+}
+
+/// kurag-sync's sources (its TOML, as JSON); answers with the view, so it gets the screen's changes in one call.
+async fn sources_base(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        app.sources.set_base(&body).map_err(unprocessable)?;
+        Ok(Json(app.sources.view()?))
+    })
+    .await
+}
+
+/// The screen's changes to one source: an object of keys, a value sets a key, null removes it.
+pub(crate) async fn source_override(State(app): S, Path(name): Path<String>, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        app.sources.set_override(&name, &body).map_err(unprocessable)?;
+        Ok(Json(app.sources.view()?))
+    })
+    .await
+}
+
+/// Back to the TOML (a source added on the screen is gone).
+pub(crate) async fn source_reset(State(app): S, Path(name): Path<String>) -> Answer<Value> {
+    blocking(move || {
+        app.sources.set_override(&name, &json!({})).map_err(unprocessable)?;
+        Ok(Json(app.sources.view()?))
+    })
+    .await
+}
+
+fn unprocessable(m: String) -> ApiError {
+    ApiError::Status(StatusCode::UNPROCESSABLE_ENTITY, m)
 }
 
 async fn health(State(app): S) -> Json<Value> {

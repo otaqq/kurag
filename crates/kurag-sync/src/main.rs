@@ -151,7 +151,7 @@ struct Setup {
 
 fn setup(a: &Args) -> Result<Setup, String> {
     let config_path = a.config.clone().unwrap_or_else(|| PathBuf::from("sources.toml"));
-    let cfg = config::load(&config_path)?;
+    let mut cfg = config::load(&config_path)?;
     let env_file = a.env_file.clone().unwrap_or_else(|| config_path.with_file_name(".env"));
     let mut env = config::load_env(&env_file);
     env.extend(std::env::vars());
@@ -159,6 +159,19 @@ fn setup(a: &Args) -> Result<Setup, String> {
     let url = config::string(rag_cfg, "url").ok_or(format!("{}: [rag] url is missing", config_path.display()))?;
     let key_env = config::string(rag_cfg, "api_key_env").unwrap_or_else(|| "RAG_API_KEY".into());
     let rag = sync::Rag::new(&url, env.get(&key_env).map_or("", String::as_str));
+    // the server keeps the file's sources (to show them on the screen) and gives back the changes made there;
+    // without the server, the file alone
+    match rag.sources(&config::sources_json(&cfg)) {
+        Ok(over) => {
+            let changed = config::apply_screen(&mut cfg, &over)?;
+            if !changed.is_empty() {
+                log(&format!("changed on the screen: {}", changed.join(", ")));
+            }
+        }
+        Err(sync::Fail::Http(e) | sync::Fail::Net(e)) => {
+            log(&format!("sources from the screen not read ({e}); the file alone"))
+        }
+    }
     let data = a.data.clone().unwrap_or_else(|| {
         let base = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)

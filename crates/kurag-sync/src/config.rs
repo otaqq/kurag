@@ -49,6 +49,67 @@ pub fn load(path: &Path) -> Result<Table, String> {
     Ok(cfg)
 }
 
+/// What the server keeps of the sources file (`PUT /sources`): the sources and the walls, as JSON.
+pub fn sources_json(cfg: &Table) -> serde_json::Value {
+    let list = cfg.get("source").cloned().unwrap_or(Value::Array(Vec::new()));
+    let walls = cfg.get("walls").cloned().unwrap_or(Value::Array(Vec::new()));
+    serde_json::json!({
+        "sources": serde_json::to_value(list).unwrap_or_default(),
+        "walls": serde_json::to_value(walls).unwrap_or_default(),
+    })
+}
+
+/// Lays the screen's changes (`{name: {key: value or null}}`) over the sources of the file: a value sets the key,
+/// null removes it; a name the file does not have is a source added on the screen, put after the others. Returns
+/// the names of the sources changed.
+pub fn apply_screen(
+    cfg: &mut Table,
+    overrides: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<String>, String> {
+    let mut list: Vec<Value> = match cfg.get("source") {
+        Some(Value::Array(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    let mut changed = Vec::new();
+    for (name, keys) in overrides {
+        let keys = keys
+            .as_object()
+            .ok_or(format!("screen: source {name}: not an object"))?;
+        if keys.is_empty() {
+            continue;
+        }
+        let pos = list
+            .iter()
+            .position(|s| s.get("name").and_then(Value::as_str) == Some(name.as_str()));
+        let mut t = match pos {
+            Some(i) => list[i].as_table().cloned().unwrap_or_default(),
+            None => {
+                let mut t = Table::new();
+                t.insert("name".into(), Value::String(name.clone()));
+                t
+            }
+        };
+        for (k, v) in keys {
+            if k == "name" {
+                continue;
+            }
+            if v.is_null() {
+                t.remove(k);
+            } else {
+                let v = Value::try_from(v.clone()).map_err(|e| format!("screen: source {name}, {k}: {e}"))?;
+                t.insert(k.clone(), v);
+            }
+        }
+        match pos {
+            Some(i) => list[i] = Value::Table(t),
+            None => list.push(Value::Table(t)),
+        }
+        changed.push(name.clone());
+    }
+    cfg.insert("source".into(), Value::Array(list));
+    Ok(changed)
+}
+
 /// A table of the config (empty when missing).
 pub fn table<'a>(cfg: &'a Table, name: &str) -> Option<&'a Table> {
     cfg.get(name).and_then(Value::as_table)
@@ -116,5 +177,32 @@ mod tests {
         let env = load_env(&dir.join(".env"));
         assert_eq!((env["K"].as_str(), env["X"].as_str()), ("secret", "1"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn screen_over_file() {
+        let mut cfg: Table = "walls = [\"w\"]\n[[source]]\nname = \"a\"\ntype = \"dir\"\ncron = \"0 3 * * *\"\n\
+                              [source.map]\n\"x.b\" = \"/b\"\n\"x.a\" = \"/a\"\n"
+            .parse()
+            .unwrap();
+        let sent = sources_json(&cfg);
+        assert_eq!(sent["walls"], serde_json::json!(["w"]));
+        // the map keeps its order on the way out
+        let keys: Vec<&String> = sent["sources"][0]["map"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["x.b", "x.a"]);
+        let over = serde_json::json!({
+            "a": {"cron": null, "every": 60, "enabled": false},
+            "n": {"type": "dir", "path": ["/p", "/q"]},
+            "empty": {}
+        });
+        let changed = apply_screen(&mut cfg, over.as_object().unwrap()).unwrap();
+        assert_eq!(changed, ["a", "n"]);
+        let list = cfg["source"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert!(list[0].get("cron").is_none());
+        assert_eq!(list[0]["every"].as_integer(), Some(60));
+        assert_eq!(list[0]["enabled"].as_bool(), Some(false));
+        assert_eq!(list[1]["name"].as_str(), Some("n"));
+        assert_eq!(list[1]["path"].as_array().unwrap().len(), 2);
     }
 }

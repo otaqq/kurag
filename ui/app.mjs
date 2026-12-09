@@ -34,6 +34,22 @@ const MSG = {
     g_links: (n) => `${n} links`, g_chunks: (n) => `${n} chunks`,
     g_start: (ns) => `Pick a section on the left, or search ${ns}, to see the sections around it.`,
     g_empty: "No namespace yet.",
+    // scope and sources
+    scope: "Scope", scopeOpen: "outside walls", hiddenN: (n) => `${n} behind another wall hidden (pick its scope in the header)`,
+    srcHelp: "Changes made here are kept on the server and laid over the sources file (TOML) by kurag-sync from its next run. The file gives the initial values; “Back to TOML” undoes a change.",
+    noBase: "kurag-sync has not sent its sources yet: it does on every run (run, status, shelves).",
+    baseAt: (t) => `Sources file last sent by kurag-sync: ${t}`,
+    colName: "Name", colType: "Type", colKind: "Kind", colLabel: "Label", colSchedule: "Schedule", colShelf: "Namespace",
+    colEnabled: "On", colChanged: "Changed", yes: "yes", no: "off",
+    onScreen: "changed here", addedHere: "added here", wall: "wall",
+    newSource: "New source", newName: "name (letters, digits, _ . -)", add: "Add",
+    colKey: "Key", colValue: "Value", colToml: "In the TOML", colFrom: "From",
+    from_toml: "TOML", from_screen: "here", from_removed: "removed here",
+    edit: "Edit", save: "Save", cancel: "Cancel", remove: "Remove", backToToml: "Back to TOML",
+    resetAll: "All back to TOML", deleteSource: "Delete this source",
+    addKey: "Add a key", keyName: "key", valueJson: "value (JSON: \"text\", 3, true, [\"a\"], {\"k\": \"v\"}; else text)",
+    notFound: "No such source.", lastChange: (t) => `Changed here: ${t}`, back: "All sources",
+    mapN: (n) => `${n} in map`,
   },
   ja: {
     g_find: "探す", g_knowledge: "知識", g_run: "動かす",
@@ -57,6 +73,21 @@ const MSG = {
     g_links: (n) => `つながり ${n}`, g_chunks: (n) => `チャンク ${n}`,
     g_start: (ns) => `左の節を選ぶか、${ns} を検索すると、まわりの節を描きます。`,
     g_empty: "棚はまだありません。",
+    scope: "scope", scopeOpen: "壁の外", hiddenN: (n) => `ほかの壁の向こうの ${n} 件を隠しています（ヘッダーでその scope を選ぶと出ます）`,
+    srcHelp: "ここで変えた値はサーバーに残り、kurag-sync が次に動くときから、情報源のファイル（TOML）の上に重ねて使います。ファイルが初期値で、「TOML に戻す」で変更を取り消せます。",
+    noBase: "kurag-sync がまだ情報源を送っていません。kurag-sync は動くたび（run・status・shelves）に送ります。",
+    baseAt: (t) => `kurag-sync が情報源のファイルを最後に送った時刻: ${t}`,
+    colName: "名前", colType: "type", colKind: "kind", colLabel: "label", colSchedule: "予定", colShelf: "棚",
+    colEnabled: "有効", colChanged: "変更", yes: "有効", no: "止め",
+    onScreen: "ここで変更", addedHere: "ここで追加", wall: "壁",
+    newSource: "情報源を足す", newName: "名前（英数字と _ . -）", add: "足す",
+    colKey: "key", colValue: "値", colToml: "TOML の値", colFrom: "出どころ",
+    from_toml: "TOML", from_screen: "ここ", from_removed: "ここで外した",
+    edit: "変える", save: "保存", cancel: "やめる", remove: "外す", backToToml: "TOML に戻す",
+    resetAll: "全部 TOML に戻す", deleteSource: "この情報源を消す",
+    addKey: "key を足す", keyName: "key", valueJson: "値（JSON: \"文字\", 3, true, [\"a\"], {\"k\": \"v\"}。それ以外は文字として）",
+    notFound: "その情報源はありません。", lastChange: (t) => `ここで変えた時刻: ${t}`, back: "情報源の一覧",
+    mapN: (n) => `map に ${n}`,
   },
 };
 
@@ -70,6 +101,25 @@ async function get(path) {
   if (!r.ok) throw new Error(path + ": " + r.status);
   return r.json();
 }
+
+async function send(method, path, body) {
+  const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((j && j.detail) || path + ": " + r.status);
+  return j;
+}
+
+// ---------- scope: walls (from the sources file) keep some namespaces and sources apart; the header picks which show ----------
+
+let scope = storageGet("kurag.scope") || "";
+const wallOf = (ns, walls) => { const first = ns.split(".")[0]; return walls.includes(first) ? first : null; };
+const inScope = (wall) => !wall || wall === scope;
+const visibleNs = (ns, walls) => {
+  const out = {};
+  for (const [a, n] of Object.entries(ns || {})) if (inScope(wallOf(a, walls))) out[a] = n;
+  return out;
+};
+const when = (s) => s ? new Date(s * 1000).toLocaleString(lang) : "—";
 
 // ---------- the frame: header, side menu, footer ----------
 
@@ -105,17 +155,124 @@ function Namespaces({ ns }) {
 }
 
 // The graph page keeps its own DOM (graph.mjs); this only mounts it, and tells it when the address names a namespace
-function Graph({ id }) {
+function Graph({ id, walls }) {
   const el = useRef(null), view = useRef(null);
   useEffect(() => {
     view.current = mount(el.current, {
-      namespace: id, t,
+      namespace: id, t, visible: (a) => inScope(wallOf(a, walls)),
       choose: (a) => { if (route().id !== a) location.replace("#/graph/" + encodeURIComponent(a)); },
     });
     return () => view.current.destroy();
-  }, [lang]);
+  }, [lang, scope, walls.join()]);
   useEffect(() => { if (id) view.current.show(id); }, [id]);
   return html`<div class="graph-page" ref=${el}></div>`;
+}
+
+// ---------- sources: the file's (TOML) with the changes made here laid over them ----------
+
+const show = (v) => v === undefined || v === null ? "" : typeof v === "string" ? v : JSON.stringify(v);
+const schedule = (v) => v.cron ? `cron ${v.cron}` : v.every ? `every ${v.every}` : v.at ? `at ${show(v.at)}` : "";
+const shelf = (v) => v.namespace ? show(v.namespace) : v.map && typeof v.map === "object" ? t("mapN", Object.keys(v.map).length) : v.prefix ? v.prefix + "*" : "";
+
+function Sources({ src, onSrc }) {
+  const [name, setName] = useState(""), [type, setType] = useState("dir"), [err, setErr] = useState(null);
+  const list = src.sources.filter(s => inScope(s.wall));
+  const hidden = src.sources.length - list.length;
+  const add = (e) => {
+    e.preventDefault();
+    send("PUT", "ui/sources/" + encodeURIComponent(name.trim()), { type })
+      .then(v => { onSrc(v); location.hash = "#/sources/" + encodeURIComponent(name.trim()); }, x => setErr(x.message));
+  };
+  return html`
+    <p class="help">${t("srcHelp")}</p>
+    <p class="help">${src.base_at ? t("baseAt", when(src.base_at)) : html`<span class="warn">${t("noBase")}</span>`}</p>
+    ${list.length ? html`<div class="scroll"><table>
+      <thead><tr><th>${t("colName")}</th><th>${t("colType")}</th><th>${t("colKind")}</th><th>${t("colLabel")}</th>
+        <th>${t("colSchedule")}</th><th>${t("colShelf")}</th><th>${t("colEnabled")}</th><th>${t("colChanged")}</th></tr></thead>
+      <tbody>${list.map(s => html`<tr class=${s.values.enabled === false ? "off" : ""}>
+        <td><a href=${"#/sources/" + encodeURIComponent(s.name)}>${s.name}</a>${s.wall ? html` <span class="chip">${t("wall")} ${s.wall}</span>` : null}</td>
+        <td>${show(s.values.type)}</td><td>${show(s.values.kind)}</td><td class="wrap">${show(s.values.label)}</td>
+        <td>${schedule(s.values)}</td><td>${shelf(s.values)}</td>
+        <td>${s.values.enabled === false ? t("no") : t("yes")}</td>
+        <td>${!s.in_toml ? html`<span class="chip on">${t("addedHere")}</span>` : s.changed ? html`<span class="chip on">${t("onScreen")}</span>` : null}</td>
+      </tr>`)}</tbody></table></div>` : null}
+    ${hidden ? html`<p class="help">${t("hiddenN", hidden)}</p>` : null}
+    <h2>${t("newSource")}</h2>
+    <form class="row-form" onSubmit=${add}>
+      <input placeholder=${t("newName")} value=${name} onInput=${e => setName(e.target.value)} pattern="[A-Za-z0-9_.\-]+" required />
+      <select value=${type} onChange=${e => setType(e.target.value)}>${["dir", "git", "shelf", "shelves"].map(x => html`<option>${x}</option>`)}</select>
+      <button>${t("add")}</button>
+      ${err ? html`<span class="warn">${err}</span>` : null}
+    </form>`;
+}
+
+// One key: shown, or edited in place (text for text, a box for true/false, JSON for the rest)
+function KeyRow({ k, over, save }) {
+  const [editing, setEditing] = useState(false);
+  const v = k.value;
+  const [text, setText] = useState("");
+  const start = () => { setText(typeof v === "string" ? v : JSON.stringify(v ?? "")); setEditing(true); };
+  const commit = () => {
+    let nv = text;
+    if (typeof v !== "string") { try { nv = JSON.parse(text); } catch { nv = text; } }
+    save(k.key, nv); setEditing(false);
+  };
+  const value = typeof v === "boolean"
+    ? html`<label><input type="checkbox" checked=${v} onChange=${e => save(k.key, e.target.checked)} /> ${show(v)}</label>`
+    : editing
+      ? html`<span class="edit"><textarea rows=${Math.min(8, 1 + (text.match(/\n/g) || []).length)} value=${text} onInput=${e => setText(e.target.value)}></textarea>
+          <button onClick=${commit}>${t("save")}</button><button onClick=${() => setEditing(false)}>${t("cancel")}</button></span>`
+      : html`<code>${show(v)}</code>`;
+  return html`<tr class=${"from-" + k.from}>
+    <td><code>${k.key}</code></td>
+    <td class="wrap">${value}</td>
+    <td class="wrap muted"><code>${show(k.toml)}</code></td>
+    <td>${t("from_" + k.from)}</td>
+    <td>${!editing && typeof v !== "boolean" && k.from !== "removed" ? html`<button onClick=${start}>${t("edit")}</button>` : null}
+      ${k.from !== "removed" ? html` <button onClick=${() => save(k.key, null)}>${t("remove")}</button>` : null}
+      ${k.key in over && k.toml !== undefined && k.toml !== null ? html` <button onClick=${() => save(k.key, undefined)}>${t("backToToml")}</button>` : null}</td>
+  </tr>`;
+}
+
+function Source({ src, name, onSrc }) {
+  const [err, setErr] = useState(null), [nk, setNk] = useState(""), [nv, setNv] = useState("");
+  const s = src.sources.find(x => x.name === name);
+  if (!s || !inScope(s.wall)) return html`<p class="empty">${t("notFound")}</p><p><a href="#/sources">${t("back")}</a></p>`;
+  const over = src.overrides[name] || {};
+  const put = (o) => send("PUT", "ui/sources/" + encodeURIComponent(name), o).then(v => { setErr(null); onSrc(v); }, x => setErr(x.message));
+  // undefined: back to the TOML; null: removed; the TOML's own value also goes back to the TOML
+  const save = (key, value) => {
+    const o = { ...over };
+    const toml = s.keys.find(k => k.key === key)?.toml;
+    const inToml = toml !== undefined && toml !== null;
+    if (value === undefined || (value === null && !inToml) || (inToml && JSON.stringify(toml) === JSON.stringify(value))) delete o[key];
+    else o[key] = value;
+    put(o);
+  };
+  const reset = () => send("DELETE", "ui/sources/" + encodeURIComponent(name))
+    .then(v => { onSrc(v); if (!s.in_toml) location.hash = "#/sources"; }, x => setErr(x.message));
+  const addKey = (e) => {
+    e.preventDefault();
+    let v; try { v = JSON.parse(nv); } catch { v = nv; }
+    save(nk.trim(), v); setNk(""); setNv("");
+  };
+  return html`
+    <p><a href="#/sources">← ${t("back")}</a></p>
+    <h2>${name} ${s.wall ? html`<span class="chip">${t("wall")} ${s.wall}</span>` : null}
+      ${!s.in_toml ? html` <span class="chip on">${t("addedHere")}</span>` : s.changed ? html` <span class="chip on">${t("onScreen")}</span>` : null}</h2>
+    ${s.at ? html`<p class="help">${t("lastChange", when(s.at))}</p>` : null}
+    ${err ? html`<p class="warn">${err}</p>` : null}
+    <div class="scroll"><table class="keys">
+      <thead><tr><th>${t("colKey")}</th><th>${t("colValue")}</th><th>${t("colToml")}</th><th>${t("colFrom")}</th><th></th></tr></thead>
+      <tbody>${s.keys.map(k => html`<${KeyRow} key=${k.key + JSON.stringify(k.value)} k=${k} over=${over} save=${save} />`)}</tbody>
+    </table></div>
+    <h2>${t("addKey")}</h2>
+    <form class="row-form" onSubmit=${addKey}>
+      <input placeholder=${t("keyName")} value=${nk} onInput=${e => setNk(e.target.value)} pattern="[A-Za-z0-9_]+" required />
+      <input class="grow" placeholder=${t("valueJson")} value=${nv} onInput=${e => setNv(e.target.value)} required />
+      <button>${t("add")}</button>
+    </form>
+    ${s.changed || !s.in_toml ? html`<p><button onClick=${reset}>${s.in_toml ? t("resetAll") : t("deleteSource")}</button></p>` : null}`;
 }
 
 function Footer({ ns }) {
@@ -127,24 +284,34 @@ function Footer({ ns }) {
 function App() {
   const [r, setR] = useState(route());
   const [, setLang] = useState(lang);
-  const [s, setS] = useState({ ns: null, error: null });
+  const [, setScope] = useState(scope);
+  const [s, setS] = useState({ ns: null, src: null, error: null });
+  const setSrc = (src) => setS(x => ({ ...x, src }));
 
   useEffect(() => { const f = () => setR(route()); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
-  useEffect(() => { get("ui/namespaces").then(ns => setS({ ns, error: null }), e => setS(x => ({ ...x, error: e.message }))); }, []);
+  useEffect(() => {
+    Promise.all([get("ui/namespaces"), get("ui/sources")])
+      .then(([ns, src]) => setS({ ns, src, error: null }), e => setS(x => ({ ...x, error: e.message })));
+  }, []);
   useEffect(() => { document.documentElement.lang = lang; document.title = "kurag · " + t(r.name) + (r.id ? " · " + r.id : ""); });
 
   const where = t(r.name) + (r.id ? " · " + r.id : "");
+  const walls = s.src ? s.src.walls : [];
+  const ns = s.ns && visibleNs(s.ns, walls);
   let body = null;
-  if (r.name === "graph") body = html`<${Graph} id=${r.id} />`;
-  else if (r.name === "home" || r.name === "namespaces") {
-    body = !s.ns ? html`<p class="muted">${t("loading")}</p>`
-      : r.name === "home" ? html`<${Home} ns=${s.ns} />` : html`<${Namespaces} ns=${s.ns} />`;
-  } else body = html`<p class="empty">${t("notYet")}</p>`;
+  if (!s.ns || !s.src) body = html`<p class="muted">${t("loading")}</p>`;
+  else if (r.name === "graph") body = html`<${Graph} id=${r.id} walls=${walls} />`;
+  else if (r.name === "home") body = html`<${Home} ns=${ns} />`;
+  else if (r.name === "namespaces") body = html`<${Namespaces} ns=${ns} />`;
+  else if (r.name === "sources") body = r.id ? html`<${Source} src=${s.src} name=${r.id} onSrc=${setSrc} />` : html`<${Sources} src=${s.src} onSrc=${setSrc} />`;
+  else body = html`<p class="empty">${t("notYet")}</p>`;
   return html`
     <header class="top">
       <a class="brand" href="#/home">kurag</a>
       <span class="where">${where}</span>
       <div class="settings">
+        ${walls.length ? html`<label>${t("scope")} <select value=${scope} onChange=${e => { scope = e.target.value; storageSet("kurag.scope", scope); setScope(scope); }}>
+          <option value="">${t("scopeOpen")}</option>${walls.map(w => html`<option value=${w}>${w}</option>`)}</select></label>` : null}
         <label>${t("lang")} <select value=${lang} onChange=${e => { lang = e.target.value; storageSet("kurag.lang", lang); setLang(lang); }}>
           <option value="ja">日本語</option><option value="en">English</option></select></label>
         ${s.error ? html`<span class="warn">${s.error}</span>` : null}
@@ -158,7 +325,7 @@ function App() {
         ${body}
       </main>
     </div>
-    <${Footer} ns=${s.ns} />`;
+    <${Footer} ns=${ns} />`;
 }
 
 const root = document.getElementById("root");

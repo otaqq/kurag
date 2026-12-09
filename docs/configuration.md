@@ -80,6 +80,23 @@ kurag-sync [--config sources.toml] [--data DIR] [--env-file FILE] COMMAND
 - `status`: parts and chunks in the state, chunks per namespace on the server. `shelves`: which namespace each
   folder of a shelf source goes to, and which setting decided it. `text`: the text kurag-sync reads from a file.
 
+### Sources on the screen
+
+The sources page of the browser view (`/ui#/sources`) changes sources without editing the file: turn one off, change
+its schedule, namespace or any other key, remove a key, add a source. The file gives the initial values; the
+changes are kept on the server (`DATA_DIR/server.db`) and laid over the file in this order: `sources.toml` <
+`sources.local.toml` < screen.
+
+On every `run`, `status` and `shelves`, kurag-sync sends its sources (`PUT /sources`, api.md "Sources") and gets
+back the changes, which it applies before anything else; it logs the names of the sources changed there. Without
+the server (or with a server older than this), it goes on with the file alone. The server keeps the file's sources
+to show on the screen which value comes from the file. So the screen shows `sources.local.toml` too: keep secrets
+in the environment (`token_env`), never as values in the sources file.
+
+The page shows each value with its origin (file, changed on the screen, removed on the screen), sets a value back to
+the file's, and undoes all changes to a source. The header's scope hides the sources and namespaces behind a wall
+(`walls`) unless that wall is picked. This hides only: one login sees every scope.
+
 ### The sources file
 
 ```toml

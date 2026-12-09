@@ -70,6 +70,21 @@ th.num, td.num { text-align: right; }
 a.tile:hover { text-decoration: none; border-color: var(--accent); }
 .tile-n { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
 
+/* sources */
+code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+td.wrap { white-space: normal; max-width: 520px; }
+tr.off td { color: var(--muted); }
+.chip { display: inline-block; padding: 0 8px; border-radius: 10px; font-size: 12px; background: var(--node); color: var(--muted); font-weight: normal; }
+.chip.on { color: var(--accent); }
+h2 { font-size: 15px; margin: 22px 0 8px; }
+.row-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row-form input { font: inherit; padding: 4px 6px; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+.row-form .grow { flex: 1; min-width: 200px; }
+table.keys tr.from-screen td:nth-child(2), table.keys tr.from-removed td:nth-child(2) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+table.keys .edit { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
+table.keys textarea { font: 12px/1.4 ui-monospace, monospace; width: min(420px, 100%); background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+td button { font-size: 12px; }
+
 /* ---------- the graph page: fills the space between header, footer and menu ---------- */
 main.full { max-width: none; padding: 0; height: calc(100vh - var(--head) - var(--foot) - var(--bar)); display: flex; flex-direction: column; }
 main.full .intro { margin: 0; padding: 8px 16px 0; }

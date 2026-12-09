@@ -16,7 +16,8 @@ Tested with Japanese and English text, hundreds of thousands of chunks.
   extracted yet (`/kg/todo`), `/kg/search`, and `kg: n` in hybrid search to bring in chunks the graph reaches.
 - **Replaceable engines**: chunks, full text and graphs live in SQLite; the vector index can be kept in memory or
   handed to txtai (faiss) or HelixDB; graphs can be walked in SQLite or in HelixDB.
-- **Browser view**: `/ui`, a read-only view with a side menu; its graph page draws sections and their links.
+- **Browser view**: `/ui`, a view with a side menu; its graph page draws sections and their links, and its sources
+  page changes kurag-sync's sources over the sources file (the file gives the initial values).
 - **kurag-sync**: reads git repositories, folders and shelves of books (Markdown, text, PDF via `pdftotext`, EPUB),
   splits them into sections, pages and chapters, and sends only what changed; also runs knowledge-graph extraction
   with any OpenAI-compatible LLM API.

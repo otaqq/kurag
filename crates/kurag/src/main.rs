@@ -12,6 +12,7 @@ mod search;
 // without the graph view only the label forgetting is used
 #[cfg_attr(not(feature = "ui"), allow(dead_code))]
 mod sections;
+mod sources;
 mod store;
 #[cfg(feature = "ui")]
 mod ui;
@@ -105,6 +106,10 @@ async fn main() {
     let app = Arc::new(http::App {
         store: store::Store::new(cfg.data_dir.clone(), remote).with_graph(graph),
         embed: embed::Embedder::new(&cfg),
+        sources: sources::Sources::open(&cfg.data_dir).unwrap_or_else(|e| {
+            eprintln!("kurag: {}: {e}", cfg.data_dir.join(sources::DB).display());
+            std::process::exit(2);
+        }),
         cfg,
     });
     let listener = tokio::net::TcpListener::bind(&app.cfg.listen)

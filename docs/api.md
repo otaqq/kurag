@@ -17,6 +17,10 @@ Every route but `/health` (and the graph view under `/ui`, which has its own log
 | `POST /kg/delete` | delete what was learned from chunks, by id prefix |
 | `POST /kg/search` | entities named in a query and the relations around them |
 | `POST /rebuild` | rebuild the vector index of one or all namespaces |
+| `GET /sources` | the sources: kurag-sync's file, the changes made on the screen, the two laid over each other |
+| `PUT /sources` | kurag-sync sends its sources file; the answer is the same as `GET /sources` |
+| `PUT /sources/<name>` | replace the screen's changes to one source |
+| `DELETE /sources/<name>` | drop the screen's changes to one source (back to the file) |
 
 ## Namespaces and ids
 
@@ -173,6 +177,37 @@ vector index (txtai, HelixDB) from the stored float16 vectors; no embedding call
 ranges again by itself when a namespace's vector count has doubled; an external index is refilled when it differs
 from the database (after a failed write, or a count that does not match).
 
+## Sources
+
+kurag-sync reads the sources file; the server never reads files. The screen's changes to the sources are kept on
+the server (`DATA_DIR/server.db`) and laid over the file by kurag-sync (configuration.md, "Sources on the screen").
+
+`PUT /sources` (kurag-sync, on every `run`, `status` and `shelves`): `{"sources": [{"name": "docs", "type": "dir",
+...}], "walls": ["private"]}`, the sources of the file (with `<name>.local.toml`) as JSON. Every source needs a
+`name` of letters, digits, `_ . -`. The server keeps the last one sent (the base) and answers as `GET /sources`.
+
+`GET /sources`:
+
+```json
+{"base_at": 1796775662.9, "walls": ["private"],
+ "overrides": {"docs": {"enabled": false, "cron": null, "every": 7200}},
+ "sources": [{"name": "docs", "in_toml": true, "changed": true, "at": 1796775662.8, "wall": null,
+              "values": {"name": "docs", "type": "dir", "path": "/d", "enabled": false, "every": 7200},
+              "keys": [{"key": "path", "value": "/d", "toml": "/d", "from": "toml"},
+                       {"key": "cron", "value": null, "toml": "0 3 * * *", "from": "removed"},
+                       {"key": "enabled", "value": false, "toml": null, "from": "screen"}, ...]}]}
+```
+
+`overrides` is what kurag-sync lays over its file: per source, a value sets a key and `null` removes it. A name
+the file does not have is a source added on the screen; it comes after the file's sources. `sources` is for the
+screen: each source's merged `values`, and per key its value, the file's value and where it comes from (`toml`,
+`screen`, `removed`). `wall` is the wall the source sends behind (the first segment of its `namespace`, of a
+`map` namespace or of its `prefix`, when that is in `walls`).
+
+`PUT /sources/<name>` replaces the changes to one source with an object of keys (`{}` is the same as `DELETE`).
+`name` cannot be set; `enabled` is true, false or null; a source that is not in the file needs a `type`
+(`git`, `dir`, `shelf`, `shelves`). Answers as `GET /sources`.
+
 ## Errors
 
 Errors are `{"detail": "message"}` with:
@@ -183,7 +218,7 @@ Errors are `{"detail": "message"}` with:
 | 401 | missing or wrong `X-API-Key` |
 | 404 | `/kg/todo`, `/chunks` or `/rebuild` of a namespace that does not exist |
 | 415 | no `Content-Type: application/json` |
-| 422 | a value out of range (`limit`, `graph`, `kg`, `depth`), `kg` without `mode: hybrid`, or JSON with missing or wrong fields (400 when it does not parse) |
+| 422 | a source change that is not allowed (`/sources`); a value out of range (`limit`, `graph`, `kg`, `depth`), `kg` without `mode: hybrid`, or JSON with missing or wrong fields (400 when it does not parse) |
 | 500 | the database or the files failed |
 | 502 | the embedding API or the external vector index failed (the request can be repeated) |
 
@@ -192,4 +227,6 @@ Errors are `{"detail": "message"}` with:
 With `UI_PASSWORD` set, `/ui` serves a read-only browser view (Basic login with `UI_USER` / `UI_PASSWORD`). Its
 pages are addressed as `/ui#/<page>/<id>` (for example `/ui#/graph/<ns>`). The graph page shows search, hub
 sections, sections linked to one and the text of a section. Its JSON routes (`/ui/namespaces`, `/ui/search/<ns>`,
-`/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`) are for that page and may change between versions.
+`/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`) are for that page and may change between versions. The
+sources page uses `/ui/sources` and `/ui/sources/<name>`, which are `GET /sources`, `PUT` and `DELETE
+/sources/<name>` behind the page's login.
