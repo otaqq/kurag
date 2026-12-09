@@ -1,0 +1,590 @@
+//! Web sources (`type = "web"`, docs/configuration.md "Web sources"): the pages a source names are fetched into
+//! `<data>/cache/web/<name>/` as Markdown (and PDFs and text as they are), which run then reads like a folder: change
+//! detection, namespaces, walls, chunks and deletes are those of a dir source.
+//!
+//! Which pages: `urls` (a list), `links` (a file of URLs, e.g. a Markdown link list; `<!-- -->` left out), `feed`
+//! (RSS or Atom: the items' links) and `sitemap` (its `<loc>`s, one level of sitemap index), up to `max_pages`.
+//! How: robots.txt of each host is obeyed (the group of `kurag-sync`, else `*`; Disallow / Allow by the longest
+//! match; Crawl-delay), requests to one host are `interval` seconds apart (default 1), a page is asked with its ETag
+//! and Last-Modified so an unchanged one is not sent again (304). HTML goes through the `extract` command (stdin
+//! HTML, stdout Markdown; the page's URL in `KURAG_URL`; default trafilatura's CLI); its front matter keeps the URL
+//! and drops what changes on every run. A failed fetch or an empty extraction keeps the last good file. A page that
+//! answers 404 / 410 three runs in a row, or that the lists no longer name, is removed with `on_gone = "delete"`,
+//! kept with `on_gone = "keep"` (default).
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+use toml::Table;
+
+use crate::extract::log;
+use crate::read::sha256_hex;
+
+const DEFAULT_EXTRACT: &str = "trafilatura --output-format markdown --formatting --with-metadata --no-comments";
+const AGENT: &str = concat!(
+    "kurag-sync/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/otaqq/kurag)"
+);
+/// 404 / 410 this many runs in a row: gone
+const GONE_AFTER: i64 = 3;
+
+fn s<'a>(t: &'a Table, k: &str) -> Option<&'a str> {
+    t.get(k).and_then(toml::Value::as_str)
+}
+
+fn strings(t: &Table, k: &str) -> Vec<String> {
+    match t.get(k) {
+        Some(toml::Value::String(x)) => vec![x.clone()],
+        Some(toml::Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        _ => vec![],
+    }
+}
+
+/// Every http(s) URL in a text, in order, once; `<!-- -->` blocks left out.
+pub fn urls_in(text: &str) -> Vec<String> {
+    let mut t = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("<!--") {
+        t.push_str(&rest[..i]);
+        rest = rest[i..].find("-->").map_or("", |j| &rest[i + j + 3..]);
+    }
+    t.push_str(rest);
+    let mut out: Vec<String> = Vec::new();
+    for start in ["https://", "http://"] {
+        let mut from = 0;
+        while let Some(i) = t[from..].find(start) {
+            let a = from + i;
+            let end = t[a..]
+                .find(|c: char| c.is_whitespace() || "<>\"'`)]".contains(c))
+                .map_or(t.len(), |j| a + j);
+            let u = t[a..end].trim_end_matches(['.', ',', ';', ':']).to_string();
+            if !out.contains(&u) {
+                out.push(u);
+            }
+            from = end;
+        }
+    }
+    // in the order they appear
+    out.sort_by_key(|u| t.find(u.as_str()).unwrap_or(usize::MAX));
+    out
+}
+
+fn unescape(x: &str) -> String {
+    x.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+}
+
+/// The text of every `<tag>...</tag>` (CDATA unwrapped), in order.
+fn tag_texts(xml: &str, tag: &str) -> Vec<String> {
+    let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = xml[from..].find(&open) {
+        let a = from + i;
+        let after = &xml[a + open.len()..];
+        // <link> and not <linkx>
+        if !after.starts_with(['>', ' ', '\t', '\n', '/']) {
+            from = a + open.len();
+            continue;
+        }
+        let Some(gt) = after.find('>') else { break };
+        let body_start = a + open.len() + gt + 1;
+        if after[..gt].ends_with('/') {
+            from = body_start;
+            continue;
+        }
+        let Some(end) = xml[body_start..].find(&close) else {
+            break;
+        };
+        let body = xml[body_start..body_start + end].trim();
+        let body = body
+            .strip_prefix("<![CDATA[")
+            .and_then(|b| b.strip_suffix("]]>"))
+            .unwrap_or(body);
+        out.push(unescape(body.trim()));
+        from = body_start + end + close.len();
+    }
+    out
+}
+
+/// The pages of a feed: RSS `<item><link>`, Atom `<entry><link href>` (rel alternate or none).
+pub fn feed_links(xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in tag_texts(xml, "item") {
+        out.extend(
+            tag_texts(&item, "link")
+                .into_iter()
+                .filter(|l| l.starts_with("http"))
+                .take(1),
+        );
+    }
+    for entry in tag_texts(xml, "entry") {
+        let mut from = 0;
+        while let Some(i) = entry[from..].find("<link") {
+            let a = from + i;
+            let end = entry[a..].find('>').map_or(entry.len(), |j| a + j);
+            let el = &entry[a..end];
+            let attr = |name: &str| {
+                el.find(&format!("{name}=\"")).map(|k| {
+                    let v = &el[k + name.len() + 2..];
+                    unescape(&v[..v.find('"').unwrap_or(v.len())])
+                })
+            };
+            if attr("rel").is_none_or(|r| r == "alternate")
+                && let Some(h) = attr("href")
+            {
+                out.push(h);
+                break;
+            }
+            from = end;
+        }
+    }
+    out
+}
+
+/// robots.txt rules for one agent: (allow, prefix) pairs and the crawl delay.
+#[derive(Default, Debug)]
+pub struct Robots {
+    rules: Vec<(bool, String)>,
+    pub delay: Option<f64>,
+}
+
+impl Robots {
+    /// The group naming `kurag-sync` if any, else `*`.
+    pub fn parse(text: &str) -> Robots {
+        let mut groups: Vec<(Vec<String>, Robots)> = Vec::new();
+        let mut in_rules = false;
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            let Some((k, v)) = line.split_once(':') else { continue };
+            let (k, v) = (k.trim().to_lowercase(), v.trim().to_string());
+            match k.as_str() {
+                "user-agent" => {
+                    if in_rules || groups.is_empty() {
+                        groups.push((Vec::new(), Robots::default()));
+                    }
+                    in_rules = false;
+                    groups.last_mut().unwrap().0.push(v.to_lowercase());
+                }
+                "disallow" | "allow" if !groups.is_empty() => {
+                    in_rules = true;
+                    if !v.is_empty() {
+                        groups.last_mut().unwrap().1.rules.push((k == "allow", v));
+                    }
+                }
+                "crawl-delay" if !groups.is_empty() => {
+                    in_rules = true;
+                    groups.last_mut().unwrap().1.delay = v.parse().ok();
+                }
+                _ => {}
+            }
+        }
+        let pick = |want: &dyn Fn(&str) -> bool| groups.iter().position(|(a, _)| a.iter().any(|x| want(x)));
+        match pick(&|a| a.contains("kurag")).or_else(|| pick(&|a| a == "*")) {
+            Some(i) => groups.swap_remove(i).1,
+            None => Robots::default(),
+        }
+    }
+
+    /// Whether a path (with its query) may be fetched: the longest matching rule wins, Allow on a tie.
+    pub fn allowed(&self, path: &str) -> bool {
+        let mut best: Option<(usize, bool)> = None;
+        for (allow, prefix) in &self.rules {
+            let p = prefix.trim_end_matches('$');
+            let hit = if prefix.contains('*') {
+                let mut at = 0;
+                let mut ok = true;
+                for (i, part) in p.split('*').enumerate() {
+                    match path[at..].find(part) {
+                        Some(j) if i > 0 || j == 0 => at += j + part.len(),
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                ok
+            } else {
+                path.starts_with(p)
+            };
+            if hit && best.is_none_or(|(l, a)| p.len() > l || (p.len() == l && *allow && !a)) {
+                best = Some((p.len(), *allow));
+            }
+        }
+        best.is_none_or(|(_, a)| a)
+    }
+}
+
+/// Where a page is kept, under the source's folder: host/path, `index` for a folder, a short hash of the query,
+/// the extension of what is kept (`.md` for extracted HTML).
+pub fn rel_path(url: &str, ext: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let (path, query) = rest.split_once('?').map_or((rest, None), |(p, q)| (p, Some(q)));
+    let clean: String = path
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-/%".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut p = clean.replace("/../", "/_/").replace("/./", "/");
+    if p.ends_with('/') || !p.contains('/') {
+        p = format!("{}/index", p.trim_end_matches('/'));
+    }
+    if let Some(q) = query {
+        p.push_str(&format!("_q{}", &sha256_hex(q)[..10]));
+    }
+    // the extension of what is kept, not of the URL (page.html -> page.html.md would read oddly: drop .html)
+    for e in [".html", ".htm", ".php", ".aspx", ".md", ".pdf", ".txt"] {
+        if let Some(x) = p.strip_suffix(e) {
+            p = x.to_string();
+            break;
+        }
+    }
+    format!("{p}{ext}")
+}
+
+/// The extracted Markdown with a stable front matter: the page's URL in, fields that change on every fetch
+/// (`filedate`) out.
+pub fn tidy(md: &str, url: &str) -> String {
+    let (front, body) = match md.strip_prefix("---\n").and_then(|r| r.split_once("\n---\n")) {
+        Some((f, b)) => (f.to_string(), b.to_string()),
+        None => (String::new(), md.to_string()),
+    };
+    let mut lines: Vec<String> = front
+        .lines()
+        .filter(|l| !l.starts_with("filedate:") && !l.starts_with("url:"))
+        .map(String::from)
+        .collect();
+    lines.insert(0, format!("url: {url}"));
+    format!("---\n{}\n---\n{}\n", lines.join("\n"), body.trim_end())
+}
+
+fn run_extract(cmd: &str, html: &[u8], url: &str) -> Result<String, String> {
+    let mut words = cmd.split_whitespace();
+    let prog = words.next().ok_or("extract is empty")?;
+    let mut child = std::process::Command::new(prog)
+        .args(words)
+        .env("KURAG_URL", url)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{prog}: {e}"))?;
+    {
+        let mut stdin = child.stdin.take().ok_or("no stdin")?;
+        let html = html.to_vec();
+        // written from a thread: a large page and a full stdout pipe must not wait on each other
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&html);
+        });
+    }
+    let out = child.wait_with_output().map_err(|e| format!("{prog}: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "{prog} exited with {}: {}",
+            out.status,
+            err.lines().last().unwrap_or("")
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Fetches the source's pages into `<cache>/web/<name>` and returns that folder.
+pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
+    let name = s(src, "name").unwrap_or("web");
+    let dir = cache.join("web").join(name);
+    let pages = dir.join("pages");
+    std::fs::create_dir_all(&pages).map_err(|e| format!("{}: {e}", pages.display()))?;
+    let state_path = dir.join("state.json");
+    let mut state: Map<String, Value> = std::fs::read_to_string(&state_path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let http = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .user_agent(AGENT)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let interval = src
+        .get("interval")
+        .and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)))
+        .unwrap_or(1.0);
+    let max_pages = src
+        .get("max_pages")
+        .and_then(toml::Value::as_integer)
+        .unwrap_or(200)
+        .max(1) as usize;
+    let extract = s(src, "extract").unwrap_or(DEFAULT_EXTRACT).to_string();
+    let delete_gone = s(src, "on_gone") == Some("delete");
+
+    // which pages
+    let mut urls: Vec<String> = strings(src, "urls");
+    for f in strings(src, "links") {
+        let text = std::fs::read_to_string(&f).map_err(|e| format!("{name}: links {f}: {e}"))?;
+        urls.extend(urls_in(&text));
+    }
+    let get = |u: &str| -> Result<String, String> {
+        let r = http.get(u).send().map_err(|e| format!("{u}: {e}"))?;
+        if !r.status().is_success() {
+            return Err(format!("{u}: HTTP {}", r.status().as_u16()));
+        }
+        r.text().map_err(|e| format!("{u}: {e}"))
+    };
+    for f in strings(src, "feed") {
+        match get(&f) {
+            Ok(x) => urls.extend(feed_links(&x)),
+            Err(e) => log(&format!("{name}: feed not read: {e}")),
+        }
+    }
+    for m in strings(src, "sitemap") {
+        match get(&m) {
+            Ok(x) => {
+                let locs = tag_texts(&x, "loc");
+                if x.contains("<sitemapindex") {
+                    for sub in locs {
+                        match get(&sub) {
+                            Ok(y) => urls.extend(tag_texts(&y, "loc")),
+                            Err(e) => log(&format!("{name}: sitemap not read: {e}")),
+                        }
+                    }
+                } else {
+                    urls.extend(locs);
+                }
+            }
+            Err(e) => log(&format!("{name}: sitemap not read: {e}")),
+        }
+    }
+    let mut seen = Vec::new();
+    urls.retain(|u| {
+        (u.starts_with("http://") || u.starts_with("https://")) && !seen.contains(u) && {
+            seen.push(u.clone());
+            true
+        }
+    });
+    if urls.len() > max_pages {
+        log(&format!(
+            "{name}: {} pages named, the first {max_pages} taken (max_pages)",
+            urls.len()
+        ));
+        urls.truncate(max_pages);
+    }
+
+    let mut robots: HashMap<String, Robots> = HashMap::new();
+    let mut last_at: HashMap<String, Instant> = HashMap::new();
+    let (mut fetched, mut same, mut failed) = (0usize, 0usize, 0usize);
+    for url in &urls {
+        let Ok(parsed) = reqwest::Url::parse(url) else {
+            log(&format!("{name}: not a URL: {url}"));
+            continue;
+        };
+        let host = format!("{}://{}", parsed.scheme(), parsed.host_str().unwrap_or(""))
+            + &parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
+        let rules = robots
+            .entry(host.clone())
+            .or_insert_with(|| match http.get(format!("{host}/robots.txt")).send() {
+                Ok(r) if r.status().is_success() => Robots::parse(&r.text().unwrap_or_default()),
+                _ => Robots::default(),
+            });
+        let path = parsed.path().to_string() + &parsed.query().map(|q| format!("?{q}")).unwrap_or_default();
+        if !rules.allowed(&path) {
+            log(&format!("{name}: {url}: robots.txt says no"));
+            continue;
+        }
+        let wait = rules.delay.unwrap_or(0.0).max(interval);
+        if let Some(t) = last_at.get(&host) {
+            let left = wait - t.elapsed().as_secs_f64();
+            if left > 0.0 {
+                std::thread::sleep(Duration::from_secs_f64(left));
+            }
+        }
+        last_at.insert(host, Instant::now());
+        let old = state.get(url).cloned().unwrap_or(json!({}));
+        let mut req = http.get(url);
+        if let Some(e) = old["etag"].as_str() {
+            req = req.header("If-None-Match", e);
+        }
+        if let Some(m) = old["last_modified"].as_str() {
+            req = req.header("If-Modified-Since", m);
+        }
+        let mut entry = old.as_object().cloned().unwrap_or_default();
+        let resp = match req.send() {
+            Ok(r) => r,
+            Err(e) => {
+                failed += 1;
+                log(&format!("{name}: {url}: {e}"));
+                continue;
+            }
+        };
+        let status = resp.status().as_u16();
+        if status == 304 {
+            same += 1;
+            entry.insert("gone".into(), json!(0));
+            state.insert(url.clone(), Value::Object(entry));
+            continue;
+        }
+        if status == 404 || status == 410 {
+            let n = entry.get("gone").and_then(Value::as_i64).unwrap_or(0) + 1;
+            entry.insert("gone".into(), json!(n));
+            log(&format!("{name}: {url}: HTTP {status} ({n} run(s) in a row)"));
+            if delete_gone && n >= GONE_AFTER {
+                if let Some(f) = entry.get("file").and_then(Value::as_str) {
+                    let _ = std::fs::remove_file(pages.join(f));
+                }
+                state.remove(url);
+            } else {
+                state.insert(url.clone(), Value::Object(entry));
+            }
+            continue;
+        }
+        if !resp.status().is_success() {
+            failed += 1;
+            log(&format!("{name}: {url}: HTTP {status}; the last good copy stays"));
+            continue;
+        }
+        let header = |h: &str| resp.headers().get(h).and_then(|v| v.to_str().ok()).map(String::from);
+        let (etag, modified) = (header("etag"), header("last-modified"));
+        let kind = header("content-type").unwrap_or_default().to_lowercase();
+        let body = match resp.bytes() {
+            Ok(b) => b.to_vec(),
+            Err(e) => {
+                failed += 1;
+                log(&format!("{name}: {url}: {e}"));
+                continue;
+            }
+        };
+        // what is kept: Markdown from HTML, a PDF or a text as they are
+        let (bytes, ext) = if kind.contains("pdf") || body.starts_with(b"%PDF") {
+            (body, ".pdf")
+        } else if kind.starts_with("text/plain") || kind.contains("markdown") {
+            (body, if kind.contains("markdown") { ".md" } else { ".txt" })
+        } else {
+            match run_extract(&extract, &body, url) {
+                Ok(md) if md.trim().len() > 20 => (tidy(&md, url).into_bytes(), ".md"),
+                Ok(_) => {
+                    failed += 1;
+                    log(&format!("{name}: {url}: no text extracted; the last good copy stays"));
+                    continue;
+                }
+                Err(e) => {
+                    failed += 1;
+                    log(&format!("{name}: {url}: {e}"));
+                    continue;
+                }
+            }
+        };
+        let rel = rel_path(parsed.as_str(), ext);
+        let file = pages.join(&rel);
+        let sha = sha256_hex(&String::from_utf8_lossy(&bytes));
+        if entry.get("sha").and_then(Value::as_str) != Some(sha.as_str()) || !file.exists() {
+            if let Some(p) = file.parent() {
+                std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            }
+            std::fs::write(&file, &bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+            fetched += 1;
+        } else {
+            same += 1;
+        }
+        entry.insert("file".into(), json!(rel));
+        entry.insert("sha".into(), json!(sha));
+        entry.insert("gone".into(), json!(0));
+        for (k, v) in [("etag", etag), ("last_modified", modified)] {
+            match v {
+                Some(v) => entry.insert(k.into(), json!(v)),
+                None => entry.remove(k),
+            };
+        }
+        state.insert(url.clone(), Value::Object(entry));
+    }
+    // pages the lists no longer name
+    let named: std::collections::HashSet<&String> = urls.iter().collect();
+    let dropped: Vec<String> = state.keys().filter(|u| !named.contains(u)).cloned().collect();
+    if delete_gone {
+        for u in &dropped {
+            if let Some(f) = state[u].get("file").and_then(Value::as_str) {
+                let _ = std::fs::remove_file(pages.join(f));
+            }
+            state.remove(u);
+        }
+    }
+    log(&format!(
+        "{name}: {} page(s): {fetched} new or changed, {same} unchanged, {failed} failed{}",
+        urls.len(),
+        if dropped.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", {} no longer named ({})",
+                dropped.len(),
+                if delete_gone { "removed" } else { "kept" }
+            )
+        }
+    ));
+    let sorted: BTreeMap<&String, &Value> = state.iter().collect();
+    std::fs::write(&state_path, serde_json::to_string_pretty(&sorted).unwrap_or_default())
+        .map_err(|e| format!("{}: {e}", state_path.display()))?;
+    Ok(pages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_feeds_sitemaps() {
+        let md = "- [A](https://a.example/x) and https://b.example/y.\n<!-- - [C](https://c.example/) -->\n\
+                  - [A again](https://a.example/x)";
+        assert_eq!(urls_in(md), ["https://a.example/x", "https://b.example/y"]);
+        let rss = "<rss><channel><link>https://site/</link><item><title>t</title><link>https://site/p1</link></item>\
+                   <item><link><![CDATA[https://site/p2?a=1&amp;b=2]]></link></item></channel></rss>";
+        assert_eq!(feed_links(rss), ["https://site/p1", "https://site/p2?a=1&b=2"]);
+        let atom = r#"<feed><link href="https://site/"/><entry><link rel="replies" href="x"/><link href="https://site/e1"/></entry></feed>"#;
+        assert_eq!(feed_links(atom), ["https://site/e1"]);
+        let map = "<urlset><url><loc> https://s/a </loc></url><url><loc>https://s/b</loc></url></urlset>";
+        assert_eq!(tag_texts(map, "loc"), ["https://s/a", "https://s/b"]);
+    }
+
+    #[test]
+    fn robots_rules() {
+        let r = Robots::parse(
+            "User-agent: other\nDisallow: /\n\nUser-agent: *\nDisallow: /private\nAllow: /private/ok\n\
+             Disallow: /*.pdf$\nCrawl-delay: 2\n",
+        );
+        assert!(r.allowed("/docs/a") && r.allowed("/private/ok/x"));
+        assert!(!r.allowed("/private/x") && !r.allowed("/files/a.pdf"));
+        assert_eq!(r.delay, Some(2.0));
+        let mine = Robots::parse("User-agent: *\nDisallow: /\nUser-agent: kurag-sync\nDisallow: /tmp\n");
+        assert!(mine.allowed("/docs") && !mine.allowed("/tmp/a"));
+        assert!(Robots::parse("").allowed("/anything"));
+    }
+
+    #[test]
+    fn paths_and_front_matter() {
+        assert_eq!(
+            rel_path("https://a.example/docs/intro.html", ".md"),
+            "a.example/docs/intro.md"
+        );
+        assert_eq!(rel_path("https://a.example/docs/", ".md"), "a.example/docs/index.md");
+        assert_eq!(rel_path("https://a.example", ".md"), "a.example/index.md");
+        assert!(rel_path("https://a.example/p?id=3", ".md").starts_with("a.example/p_q"));
+        assert_eq!(rel_path("https://a.example/f.pdf", ".pdf"), "a.example/f.pdf");
+        let md = "---\ntitle: T\nfiledate: \"2026-12-09\"\nurl: x\n---\n## Head\n\ntext\n";
+        assert_eq!(
+            tidy(md, "https://u/"),
+            "---\nurl: https://u/\ntitle: T\n---\n## Head\n\ntext\n"
+        );
+        assert_eq!(tidy("## H\n", "https://u/"), "---\nurl: https://u/\n---\n## H\n");
+    }
+}

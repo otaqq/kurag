@@ -31,6 +31,7 @@ mod read;
 mod roots;
 mod split;
 mod sync;
+mod web;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -13,7 +13,8 @@
 //!
 //! Source types: git (url, branch, token_env, token_auth), dir (path: one folder or a list), shelf ([source.map]:
 //! namespace -> folder or folders; sub is appended to the namespace) and shelves (every folder directly under path
-//! whose name is a namespace name is one namespace; prefix, only). Inside a folder of a shelf source, a `.rag.toml`
+//! whose name is a namespace name is one namespace; prefix, only) and web (pages fetched into cache/web/<name> as
+//! Markdown, then read as a folder: web.rs). Inside a folder of a shelf source, a `.rag.toml`
 //! (`namespace` or `shelf` = ..., `[[file]]` path / namespace) sets the namespace below it; the nearest setting wins.
 //! `walls` (top level) lists first namespace segments kept apart: a source mapped under one may only send there, and
 //! a source mapped under none may send to none of them, whatever a `.rag.toml` says.
@@ -32,7 +33,7 @@ use crate::split::{CHUNKS_FORMAT, Words, chunks, part_sha, parts_of, place};
 /// chunks per request
 const BATCH: usize = 200;
 const FOLDER_CONFIG: &str = ".rag.toml";
-const TYPES: [&str; 4] = ["git", "dir", "shelf", "shelves"];
+const TYPES: [&str; 5] = ["git", "dir", "shelf", "shelves", "web"];
 
 pub struct Paths {
     pub state: PathBuf,
@@ -901,7 +902,12 @@ pub fn run(
             "sync",
             json!({"source": name, "namespace": s(src, "namespace").or(a.under), "unit": "files"}),
         );
-        let include = strings(src, "include", &["**/*.md"]);
+        // a web source keeps Markdown (extracted pages), PDFs and texts
+        let include = if typ == "web" {
+            strings(src, "include", &["**/*.md", "**/*.pdf", "**/*.txt"])
+        } else {
+            strings(src, "include", &["**/*.md"])
+        };
         let exclude = strings(src, "exclude", &[]);
         let (mut files, ns_of): (BTreeMap<String, PathBuf>, NamespaceOf) = match typ {
             "shelf" | "shelves" => {
@@ -916,7 +922,15 @@ pub fn run(
                     job.end("failed", json!({"message": "no namespace"}));
                     continue;
                 };
-                let roots: Vec<PathBuf> = if typ == "git" {
+                let roots: Vec<PathBuf> = if typ == "web" {
+                    match crate::web::fetch(src, &paths.cache) {
+                        Ok(p) => vec![p],
+                        Err(e) => {
+                            job.end("failed", json!({"message": e}));
+                            return Err(e);
+                        }
+                    }
+                } else if typ == "git" {
                     match fetch_git(src, env, paths) {
                         Ok(p) => vec![p],
                         Err(e) => {

@@ -39,12 +39,16 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s CMD ["/usr/local/bin
 ENTRYPOINT ["/usr/local/bin/kurag"]
 
 # kurag-sync with what it calls: pdftotext (poppler-utils, poppler-data for Japanese and other CJK fonts' tables),
-# git, CA certificates and time zones (a cron schedule is in local time: set TZ). For `kurag-sync work` (resident)
+# git, trafilatura (the default `extract` of web sources: HTML to Markdown, keeps headings and code; Python, in a
+# venv on PATH), CA certificates and time zones (a cron schedule is in local time: set TZ). For `kurag-sync work` (resident)
 # beside the server; the folders it reads are mounted at the paths of the sources file. Build:
 #   docker build -f docker/Dockerfile --target sync -t kurag-sync .
 FROM debian:13-slim AS sync
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils poppler-data git ca-certificates tzdata \
-    && rm -rf /var/lib/apt/lists/*
+        python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/trafilatura && /opt/trafilatura/bin/pip install --no-cache-dir -q trafilatura==2.4.0
+ENV PATH=/opt/trafilatura/bin:$PATH
 COPY --from=builder /usr/local/bin/kurag-sync /usr/local/bin/
 # git keeps its settings under HOME; the user is set by the one who runs it (the owner of the state folder)
 ENV HOME=/tmp

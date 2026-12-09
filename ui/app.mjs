@@ -466,7 +466,7 @@ function Sources({ src, onSrc }) {
     <h2>${t("newSource")}</h2>
     <form class="row-form" onSubmit=${add}>
       <input placeholder=${t("newName")} value=${name} onInput=${e => setName(e.target.value)} pattern="[A-Za-z0-9_.\-]+" required />
-      <select value=${type} onChange=${e => setType(e.target.value)}>${["dir", "git", "shelf", "shelves"].map(x => html`<option>${x}</option>`)}</select>
+      <select value=${type} onChange=${e => setType(e.target.value)}>${["dir", "git", "shelf", "shelves", "web"].map(x => html`<option>${x}</option>`)}</select>
       <button>${t("add")}</button>
       ${err ? html`<span class="warn">${err}</span>` : null}
     </form>

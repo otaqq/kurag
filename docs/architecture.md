@@ -259,7 +259,7 @@ flowchart LR
   walk --> gone["parts no file gives<br/>any more"] --> del["/delete <part>#"]
 ```
 
-- **Sources**: `git` (shallow clone in `cache/git/<name>`; `token_env` names the env var holding a token,
+- **Sources**: `web` (pages from `urls`, `links`, `feed`, `sitemap` fetched into `cache/web/<name>`, HTML made Markdown by the `extract` command; configuration.md "Web sources"; `web.rs`), `git` (shallow clone in `cache/git/<name>`; `token_env` names the env var holding a token,
   `token_auth` = `token` / `bearer` / `basic`), `dir` (one folder or a list; with a list, ids start with the
   folder's name), `shelf` (`[source.map]`: namespace -> folders, `sub` appended) and `shelves` (every folder under
   `path` named like a namespace; `prefix`, `only`). `include` / `exclude` are fnmatch patterns where a leading

@@ -18,7 +18,9 @@ Tested with Japanese and English text, hundreds of thousands of chunks.
   handed to txtai (faiss) or HelixDB; graphs can be walked in SQLite or in HelixDB.
 - **Browser view**: `/ui`, a view with a side menu; its graph page draws sections and their links, and its sources
   page changes kurag-sync's sources over the sources file (the file gives the initial values).
-- **kurag-sync**: reads git repositories, folders and shelves of books (Markdown, text, PDF via `pdftotext`, EPUB),
+- **kurag-sync**: reads git repositories, folders, shelves of books (Markdown, text, PDF via `pdftotext`, EPUB) and
+  web pages (lists of links, feeds, sitemaps; robots.txt, conditional requests, HTML to Markdown by an external
+  command, trafilatura by default),
   splits them into sections, pages and chapters, and sends only what changed; also runs knowledge-graph extraction
   with any OpenAI-compatible LLM API.
 

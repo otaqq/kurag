@@ -206,6 +206,38 @@ run reads every file once and sends only the parts with such headings (their chu
 graph extracts them again). Measured on one install (2026-11-15): 170 of the parts sent again, from about 1,500
 files.
 
+### Web sources
+
+```toml
+[[source]]
+name = "tool-docs"
+type = "web"
+namespace = "it.docs"
+every = "1d"
+urls = ["https://docs.example/intro.html"]     # pages, and/or:
+links = "/srv/links/tool-docs.md"              # a file of URLs (a Markdown link list; <!-- --> left out)
+feed = "https://blog.example/feed.xml"         # RSS or Atom: the items' pages
+sitemap = "https://docs.example/sitemap.xml"   # its pages (one level of sitemap index)
+max_pages = 200                                # at most this many pages per run (default 200)
+interval = 1.0                                 # seconds between requests to one host (default 1; robots' Crawl-delay wins if longer)
+extract = "trafilatura --output-format markdown --formatting --with-metadata --no-comments"   # the default
+on_gone = "keep"                               # keep (default) or delete: pages that answer 404 / 410 three runs in a row, or that the lists no longer name
+```
+
+A web source fetches its pages into `<data>/cache/web/<name>/pages/<host>/<path>.md` (a folder's URL becomes
+`index.md`, a query a short hash) and is then read like a dir source: change detection, namespaces, walls, chunks
+and deletes are the same, and its `include` defaults to Markdown, PDF and text. robots.txt of each host is obeyed
+(the group naming `kurag-sync`, else `*`; the longest matching rule wins). A page is asked with its ETag and
+Last-Modified, so an unchanged page (304) is not read again. HTML goes through `extract`: a command that reads the
+page's HTML on stdin and writes Markdown on stdout, with the URL in `KURAG_URL`; the default is trafilatura's CLI
+(Python, `pip install trafilatura`; the image's target `sync` has it), chosen because it kept headings and code
+intact on Japanese technical pages where others broke them (measured on 12 pages, 2026-12). Its front matter keeps
+`url:` and drops what changes on every fetch, so the page's URL and title are in the first chunk and an unchanged
+page stays unchanged. PDFs and plain text are kept as they are and read as other files. A failed fetch, an error of
+the command or an empty extraction keeps the last good copy. The pages are fetched in a dry run too (nothing is
+sent). Following links (crawling), pages that need JavaScript (a renderer) and keeping the knowledge without a copy
+("reference") are not built yet.
+
 ### `<name>.local.toml`
 
 Read after the sources file, for what should not be in version control (private folders, other servers): a source

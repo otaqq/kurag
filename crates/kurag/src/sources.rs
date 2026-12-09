@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 pub const DB: &str = "server.db";
 /// What kurag-sync can read (its source types)
-const TYPES: [&str; 4] = ["git", "dir", "shelf", "shelves"];
+const TYPES: [&str; 5] = ["git", "dir", "shelf", "shelves", "web"];
 /// Largest override, in bytes of JSON
 const MAX_OVERRIDE: usize = 64 * 1024;
 
