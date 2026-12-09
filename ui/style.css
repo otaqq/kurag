@@ -164,3 +164,5 @@ ul.val code.k { font-weight: 600; }
 .tedit input.name { width: 18em; font: 12px ui-monospace, monospace; }
 .tedit .val-row { display: flex; gap: 4px; margin-bottom: 2px; }
 .tedit .val-row input { flex: 1; min-width: 20em; font: 12px ui-monospace, monospace; }
+.tomledit textarea { width: 100%; box-sizing: border-box; font: 12px/1.45 ui-monospace, monospace; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 6px; tab-size: 4; }
+.tomledit pre.warn { white-space: pre-wrap; }

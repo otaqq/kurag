@@ -88,6 +88,8 @@ const MSG = {
     rootsHelp: "Sources set on this screen point only under these. The file's roots stay in the file; roots added here are kept on the server (and shown by Export as TOML).",
     fromFile: "file", fromScreen: "added here", addRoot: "Add a root",
     addRootHelp: "Open the places, choose one folder, then its wall. A folder that holds a walled root needs the same wall.",
+    editAsToml: "Edit as TOML", editAsKeys: "Back to the keys",
+    tomlEditHelp: "This source as TOML: the file's values with the changes made here. Saving keeps the keys that differ from the file's as changes made here (a key taken out is removed); the file itself is not written.",
     filterRows: "part of a name or a value", shownOf: (a, b) => `${a} of ${b} shown`, addRow: "Add a row", removeRow: "Remove the row", addValue: "Add a value",
     dupNames: (n) => `The same name twice: ${n}`,
     wallChoose: "Wall", wallPick: "— choose —", wallNone: "none (open)", chosenFolder: (p) => `Chosen: ${p}`,
@@ -185,6 +187,8 @@ const MSG = {
     rootsHelp: "この画面で設定する情報源は、この下だけを指せます。ファイルの roots はファイルに残り、ここで足した roots は server に残ります（TOML の書き出しにも出ます）。",
     fromFile: "ファイル", fromScreen: "ここで追加", addRoot: "root を足す",
     addRootHelp: "置き場所を開いてフォルダを 1 つ選び、壁を選びます。壁のある root を含むフォルダには、同じ壁が要ります。",
+    editAsToml: "TOML で編集", editAsKeys: "key の表に戻る",
+    tomlEditHelp: "この情報源の TOML（ファイルの値に、ここでの変更を重ねたもの）。保存すると、ファイルの値と違う key を、ここでの変更として残します（消した key は「外す」になります）。ファイルそのものは書き換えません。",
     filterRows: "名前か値の一部", shownOf: (a, b) => `${b} 件のうち ${a} 件`, addRow: "行を足す", removeRow: "行を外す", addValue: "値を足す",
     dupNames: (n) => `同じ名前が 2 つあります: ${n}`,
     wallChoose: "壁", wallPick: "— 選ぶ —", wallNone: "なし（壁の外）", chosenFolder: (p) => `選んだもの: ${p}`,
@@ -789,6 +793,21 @@ function TableEdit({ v, onSave, onCancel }) {
   </div>`;
 }
 
+// The whole source as TOML (as the screen shows it: the file's values with the changes laid over); saving keeps the
+// keys that differ from the file's as changes made on the screen
+function TomlEdit({ name, onSrc, onClose }) {
+  const [text, setText] = useState(null), [err, setErr] = useState(null);
+  const url = "ui/sources/" + encodeURIComponent(name) + "/toml";
+  useEffect(() => { get(url).then(d => setText(d.toml), e => setErr(e.message)); }, [name]);
+  if (text === null) return err ? html`<p class="warn">${err}</p>` : html`<p class="muted">${t("loading")}</p>`;
+  const save = () => send("PUT", url, { toml: text }).then(v => { onSrc(v); onClose(); }, e => setErr(e.message));
+  return html`<div class="tomledit">
+    <p class="help">${t("tomlEditHelp")}</p>
+    <textarea spellcheck="false" rows=${Math.min(40, 2 + (text.match(/\n/g) || []).length)} value=${text} onInput=${e => setText(e.target.value)}></textarea>
+    ${err ? html`<pre class="warn">${err}</pre>` : null}
+    <p><button onClick=${save}>${t("save")}</button> <button onClick=${onClose}>${t("cancel")}</button></p></div>`;
+}
+
 function KeyRow({ k, over, save }) {
   const [editing, setEditing] = useState(false);
   const v = k.value;
@@ -820,7 +839,7 @@ function KeyRow({ k, over, save }) {
 
 function Source({ src, name, onSrc }) {
   const [err, setErr] = useState(null), [nk, setNk] = useState(""), [nv, setNv] = useState(""), [pick, setPick] = useState(false);
-  const [mins, setMins] = useState(""), [queued, setQueued] = useState(false);
+  const [mins, setMins] = useState(""), [queued, setQueued] = useState(false), [asToml, setAsToml] = useState(false);
   const s = src.sources.find(x => x.name === name);
   if (!s || !inScope(s.wall)) return html`<p class="empty">${t("notFound")}</p><p><a href="#/sources">${t("back")}</a></p>`;
   const over = src.overrides[name] || {};
@@ -856,10 +875,12 @@ function Source({ src, name, onSrc }) {
       <button>${t("runNow")}</button>${queued ? html`<span class="muted">${t("runQueued")}</span>` : null}
     </form>
     ${err ? html`<p class="warn">${err}</p>` : null}
+    <p><button onClick=${() => setAsToml(!asToml)}>${asToml ? t("editAsKeys") : t("editAsToml")}</button></p>
+    ${asToml ? html`<${TomlEdit} name=${name} onSrc=${onSrc} onClose=${() => setAsToml(false)} />` : html`
     <div class="scroll"><table class="keys">
       <thead><tr><th>${t("colKey")}</th><th>${t("colValue")}</th><th>${t("colToml")}</th><th>${t("colFrom")}</th><th></th></tr></thead>
       <tbody>${s.keys.map(k => html`<${KeyRow} key=${k.key + JSON.stringify(k.value)} k=${k} over=${over} save=${save} />`)}</tbody>
-    </table></div>
+    </table></div>`}
     <h2>${t("addKey")}</h2>
     <form class="row-form" onSubmit=${addKey}>
       <input placeholder=${t("keyName")} value=${nk} onInput=${e => setNk(e.target.value)} pattern="[A-Za-z0-9_]+" required />

@@ -160,6 +160,70 @@ impl Sources {
         Ok(())
     }
 
+    /// One source as the screen shows it, as a `[[source]]` block of TOML (its values, the file's with the screen's
+    /// changes laid over).
+    pub fn toml_of(&self, name: &str) -> Result<String, String> {
+        let v = self.view().map_err(|e| format!("database: {e}"))?;
+        let s = v["sources"]
+            .as_array()
+            .and_then(|l| l.iter().find(|s| s["name"] == name))
+            .ok_or_else(|| format!("no source {name}"))?;
+        let mut one = Map::new();
+        one.insert("name".into(), json!(name));
+        if let Some(values) = s["values"].as_object() {
+            one.extend(
+                values
+                    .iter()
+                    .filter(|(_, x)| !x.is_null())
+                    .map(|(k, x)| (k.clone(), x.clone())),
+            );
+        }
+        let doc = json!({"source": [one]});
+        let t = toml::Value::try_from(&doc).map_err(|e| e.to_string())?;
+        toml::to_string_pretty(&t).map_err(|e| e.to_string())
+    }
+
+    /// A source edited as TOML (one `[[source]]` block, or its keys alone): kept as the screen's changes, that is the
+    /// keys that differ from the file's, and null for the file's keys it no longer has.
+    pub fn set_toml(&self, name: &str, text: &str) -> Result<(), String> {
+        let t: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        let t = match t.get("source") {
+            Some(toml::Value::Array(a)) if t.len() == 1 => match a.as_slice() {
+                [toml::Value::Table(one)] => one.clone(),
+                _ => return Err("one [[source]] block".into()),
+            },
+            _ => t,
+        };
+        let mut keys = match serde_json::to_value(&t).map_err(|e| e.to_string())? {
+            Value::Object(m) => m,
+            _ => return Err("a table of keys".into()),
+        };
+        match keys.remove("name") {
+            Some(Value::String(n)) if n != name => return Err(format!("name is {name} here; rename is not possible")),
+            Some(Value::String(_)) | None => {}
+            Some(_) => return Err("name is a string".into()),
+        }
+        let file: Map<String, Value> = {
+            let db = self.db.lock().unwrap();
+            let (base, _) = base(&db).map_err(|e| format!("database: {e}"))?;
+            base.as_ref()
+                .and_then(|b| find(b, name))
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut over = Map::new();
+        for (k, v) in &keys {
+            if file.get(k) != Some(v) {
+                over.insert(k.clone(), v.clone());
+            }
+        }
+        for k in file.keys().filter(|k| *k != "name" && !keys.contains_key(*k)) {
+            over.insert(k.clone(), Value::Null);
+        }
+        self.set_override(name, &Value::Object(over))
+    }
+
     /// The roots added on the screen: `[{"path", "wall"}]`.
     pub fn screen_roots(&self) -> rusqlite::Result<Vec<Value>> {
         let db = self.db.lock().unwrap();
@@ -733,6 +797,32 @@ mod tests {
         assert_eq!(f["namespaces"][0]["files"], 2);
         assert_eq!(f["namespaces"][0]["newest"], 1000.0);
         assert_eq!(f["namespaces"][0]["empty"], 1);
+        // a source as TOML: shown merged, saved as the keys that differ from the file's
+        s.set_override("docs", &json!({"every": 60})).unwrap();
+        let text = s.toml_of("docs").unwrap();
+        assert!(
+            text.starts_with("[[source]]\nname = \"docs\"") && text.contains("every = 60"),
+            "{text}"
+        );
+        s.set_toml(
+            "docs",
+            &text
+                .replace("every = 60", "every = 120")
+                .replace("cron = \"0 3 * * *\"\n", ""),
+        )
+        .unwrap();
+        assert_eq!(
+            s.view().unwrap()["overrides"]["docs"],
+            json!({"every": 120, "cron": null})
+        );
+        s.set_toml(
+            "docs",
+            "type = \"dir\"\npath = \"/d\"\ncron = \"0 3 * * *\"\nnamespace = \"it.docs\"",
+        )
+        .unwrap();
+        assert!(s.view().unwrap()["overrides"].get("docs").is_none()); // the file's values: no change
+        assert!(s.set_toml("docs", "name = \"other\"").is_err());
+        assert!(s.set_toml("docs", "every = ").is_err());
         // roots on the screen: under a place, walls kept, removed only when unused
         assert!(s.add_root(&json!({"path": "/m/x"})).is_err()); // kurag-sync named no places yet
         s.set_base(&json!({"walls": ["private"], "places": ["/m", "/w"], "sources": [],

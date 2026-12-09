@@ -60,6 +60,10 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             )
             .route("/ui/sources/{name}/files", get(crate::http::source_files))
             .route(
+                "/ui/sources/{name}/toml",
+                get(crate::http::source_toml).put(crate::http::source_toml_set),
+            )
+            .route(
                 "/ui/sources/{name}/run",
                 axum::routing::post(crate::http::source_run_ui),
             )

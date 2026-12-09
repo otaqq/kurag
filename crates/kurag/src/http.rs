@@ -313,6 +313,27 @@ pub(crate) async fn source_override(State(app): S, Path(name): Path<String>, Jso
     .await
 }
 
+/// One source as TOML (`{"toml"}`), merged as the screen shows it.
+pub(crate) async fn source_toml(State(app): S, Path(name): Path<String>) -> Answer<Value> {
+    blocking(move || {
+        let text = app.sources.toml_of(&name).map_err(not_found)?;
+        Ok(Json(json!({"toml": text})))
+    })
+    .await
+}
+
+/// One source edited as TOML (`{"toml"}`): the keys that differ from the file's become the screen's changes.
+pub(crate) async fn source_toml_set(State(app): S, Path(name): Path<String>, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        let text = body["toml"]
+            .as_str()
+            .ok_or_else(|| unprocessable("toml is text".into()))?;
+        app.sources.set_toml(&name, text).map_err(unprocessable)?;
+        Ok(Json(sources_full(&app)?))
+    })
+    .await
+}
+
 /// Back to the TOML (a source added on the screen is gone).
 pub(crate) async fn source_reset(State(app): S, Path(name): Path<String>) -> Answer<Value> {
     blocking(move || {
