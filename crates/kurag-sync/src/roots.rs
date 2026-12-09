@@ -70,7 +70,8 @@ pub fn paths_of(key: &str, v: &serde_json::Value) -> Vec<String> {
         }
     };
     match key {
-        "path" => strs(v),
+        // dir: where a web source keeps the pages it downloads
+        "path" | "dir" => strs(v),
         "map" => v
             .as_object()
             .map(|m| m.values().flat_map(strs).collect())

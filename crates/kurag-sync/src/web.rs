@@ -1,5 +1,5 @@
 //! Web sources (`type = "web"`, docs/configuration.md "Web sources"): the pages a source names are fetched into
-//! `<data>/cache/web/<name>/` as Markdown (and PDFs and text as they are), which run then reads like a folder: change
+//! `<data>/cache/web/<name>/pages/` (or the folder `dir`) as Markdown (and PDFs and text as they are), which run then reads like a folder: change
 //! detection, namespaces, walls, chunks and deletes are those of a dir source.
 //!
 //! Which pages: `urls` (a list), `links` (a file of URLs, e.g. a Markdown link list; `<!-- -->` left out), `feed`
@@ -27,7 +27,7 @@ use crate::extract::log;
 use crate::read::sha256_hex;
 
 const DEFAULT_EXTRACT: &str = "trafilatura --output-format markdown --formatting --with-metadata --no-comments";
-const AGENT: &str = concat!(
+pub const AGENT: &str = concat!(
     "kurag-sync/",
     env!("CARGO_PKG_VERSION"),
     " (+https://github.com/otaqq/kurag)"
@@ -85,7 +85,7 @@ fn unescape(x: &str) -> String {
 }
 
 /// The text of every `<tag>...</tag>` (CDATA unwrapped), in order.
-fn tag_texts(xml: &str, tag: &str) -> Vec<String> {
+pub fn tag_texts(xml: &str, tag: &str) -> Vec<String> {
     let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
     let mut out = Vec::new();
     let mut from = 0;
@@ -484,7 +484,8 @@ pub enum Fetched {
 pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>) -> Result<Fetched, String> {
     let name = s(src, "name").unwrap_or("web");
     let dir = cache.join("web").join(name);
-    let pages = dir.join("pages");
+    // where downloads are kept: `dir` (a folder of the person's, under a root), else the cache
+    let pages = s(src, "dir").map(PathBuf::from).unwrap_or_else(|| dir.join("pages"));
     let reference = match s(src, "fetch").unwrap_or("download") {
         "download" => false,
         "reference" => true,
@@ -492,8 +493,9 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
     };
     let mut mem: BTreeMap<String, Option<String>> = BTreeMap::new();
     if reference {
-        // copies of an earlier download are not needed any more: their texts are in the server
-        if pages.exists() {
+        // copies of an earlier download are not needed any more: their texts are in the server (a folder of the
+        // person's, `dir`, is theirs: left as it is)
+        if pages.exists() && src.get("dir").is_none() {
             std::fs::remove_dir_all(&pages).map_err(|e| format!("{}: {e}", pages.display()))?;
             log(&format!(
                 "{name}: fetch = reference: the copies in {} removed",
@@ -660,9 +662,11 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
         let old = state.get(url).cloned().unwrap_or(json!({}));
         // a page taken from its alternative last time asks that one again
         let from = old["from"].as_str().unwrap_or(url).to_string();
+        // a copy that is not there (a new `dir`, a deleted file) is fetched whole, not asked if it changed
+        let have = reference || old["file"].as_str().is_some_and(|f| pages.join(f).exists());
         let ask = |u: &str, cond: bool| {
             let mut req = http.get(u);
-            if cond {
+            if cond && have {
                 if let Some(e) = old["etag"].as_str() {
                     req = req.header("If-None-Match", e);
                 }

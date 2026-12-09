@@ -63,20 +63,30 @@ pub fn mtime_float(meta: &std::fs::Metadata) -> f64 {
     meta.mtime() as f64 + meta.mtime_nsec() as f64 * 1e-9
 }
 
-fn cached(path: &Path, cache_dir: &Path, read: fn(&Path) -> Option<String>) -> Option<String> {
+/// The cached text of a PDF or EPUB when it is still valid (the file did not change); None when not read yet.
+pub fn cached_text(path: &Path, cache_dir: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
+    let raw = std::fs::read_to_string(cache_file(path, cache_dir)).ok()?;
+    let c = serde_json::from_str::<Value>(&raw).ok()?;
+    (c["size"].as_u64() == Some(meta.len()) && c["mtime"].as_f64() == Some(mtime_float(&meta)))
+        .then(|| c["text"].as_str().map(String::from))
+        .flatten()
+}
+
+fn cache_file(path: &Path, cache_dir: &Path) -> std::path::PathBuf {
     let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let name = sha256_hex(&absolute.to_string_lossy())[..32].to_string() + ".json";
-    let cache = cache_dir.join("text").join(name);
-    let (size, mtime) = (meta.len(), mtime_float(&meta));
-    if let Ok(raw) = std::fs::read_to_string(&cache)
-        && let Ok(c) = serde_json::from_str::<Value>(&raw)
-        && c["size"].as_u64() == Some(size)
-        && c["mtime"].as_f64() == Some(mtime)
-        && let Some(t) = c["text"].as_str()
-    {
-        return Some(t.to_string());
+    cache_dir
+        .join("text")
+        .join(sha256_hex(&absolute.to_string_lossy())[..32].to_string() + ".json")
+}
+
+fn cached(path: &Path, cache_dir: &Path, read: fn(&Path) -> Option<String>) -> Option<String> {
+    if let Some(t) = cached_text(path, cache_dir) {
+        return Some(t);
     }
+    let meta = std::fs::metadata(path).ok()?;
+    let cache = cache_file(path, cache_dir);
+    let (size, mtime) = (meta.len(), mtime_float(&meta));
     let text = read(path)?;
     let pages: Vec<&str> = text.split('\u{c}').collect();
     let short = pages.iter().filter(|p| split::readable(p).is_none()).count();

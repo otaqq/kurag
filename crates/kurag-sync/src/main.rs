@@ -20,6 +20,7 @@
 //! `parallel`, `minutes`. Options win over the config. `--data` holds state and cache (default
 //! $XDG_STATE_HOME/kurag-sync or ~/.local/state/kurag-sync); extraction keeps no state of its own.
 
+mod asks;
 mod config;
 mod entities;
 mod extract;
@@ -346,6 +347,13 @@ fn work_command(a: Args) -> i32 {
     // the extraction on its schedule ([extract] cron / every / at), one at a time, beside the syncs: it may take
     // its whole `minutes`
     let mut extracting: Option<std::thread::JoinHandle<i32>> = None;
+    // asks from the screen (look at a URL, preview a draft) every few seconds, also while a run takes long
+    {
+        let config = a.config.clone().unwrap_or_else(|| PathBuf::from("sources.toml"));
+        let env_file = a.env_file.clone().unwrap_or_else(|| config.with_file_name(".env"));
+        let data = a.data.clone().unwrap_or_else(default_data);
+        std::thread::spawn(move || asks::serve(config, data, env_file));
+    }
     loop {
         if let Err(e) = work_once(&a, &mut extracting) {
             log(&format!("work: {e}"));

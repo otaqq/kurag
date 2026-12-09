@@ -33,6 +33,7 @@ the header
 | `POST /sources/<name>/run` | queue one run of a source now (taken by `kurag-sync work`) |
 | `POST /work/take` | `kurag-sync work` takes the queued runs |
 | `PUT /schedule`, `GET /schedule` | `kurag-sync work` reports each source's last and next run; read them |
+| `POST /asks/take`, `PUT /asks/<id>` | `kurag-sync work` takes the screen's asks (look at a URL, preview a draft source) and answers them |
 | `POST /hooks/forgejo` | a push webhook (no API key: signed with `HOOK_SECRET`) queues the git sources of that repository |
 
 ## Namespaces and ids
@@ -281,6 +282,27 @@ last 3 minutes. `GET /sources` gives each source's `schedule` and the `worker` t
 source (not turned off) whose `url` is the repository's clone or web URL (compared without `.git`, `/` and case) is
 queued, started by `hook`. Answer: `{"queued": ["docs-repo"]}`; 401 for a bad signature, 404 without
 `HOOK_SECRET`.
+
+## Asks
+
+Questions from the screen that need kurag-sync's reach: the server does not fetch pages or read folders itself.
+The screen asks (`POST /ui/asks`, body `{"kind": "look", "url": "https://..."}` or `{"kind": "preview", "source":
+{...}}`, answer `{"id"}`) and reads the answer (`GET /ui/asks/<id>`: `{"id", "kind", "state", "answer"}`, state
+`waiting`, `taken`, `answered`, or `unanswered` when no worker took it or answered within 2 minutes).
+
+`POST /asks/take` (`kurag-sync work`, every 5 seconds, beside its runs): `{"asks": [{"id", "kind", ...}]}`, now taken.
+`PUT /asks/<id>`: the answer, any JSON (`{"error": "..."}` when it could not be answered); 404 for an unknown id.
+
+- `look`: `{"url", "final_url", "status", "content_type", "is": "page" | "feed" | "sitemap" | "pdf", "title",
+  "robots_allowed", "crawl_delay", "feeds": [{"url", "title", "items", "sample"}], "sitemaps": [{"url", "index",
+  "entries", "sample"}], "links": {"count", "urls"}}`: the feeds the page names (or the URL is), the sitemaps of
+  robots.txt or `/sitemap.xml`, and up to 200 links to the same host.
+- `preview` of a web source: `{"pages": [{"file", "url", "title", "chars", "head"}], "tried"}`, its first 3 pages
+  fetched and extracted into memory (as `fetch = "reference"`, in a folder that is removed after), nothing sent.
+- `preview` of a `dir` or `shelf` source: `{"files", "by_type": {"pdf": 3}, "pdf_no_text", "pdf_not_read", "sample",
+  "truncated"}`: its files counted (at most 50,000), and of the PDFs kurag-sync read before, those mostly without text.
+
+Asks are kept for a day.
 
 ## Errors
 

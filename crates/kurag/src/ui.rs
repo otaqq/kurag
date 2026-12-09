@@ -64,6 +64,8 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
                 axum::routing::post(crate::http::source_run_ui),
             )
             .route("/ui/folders", get(crate::http::folders_view))
+            .route("/ui/asks", axum::routing::post(crate::http::ask_ui))
+            .route("/ui/asks/{id}", get(crate::http::asked_ui))
             .route("/ui/jobs", get(crate::http::jobs_list))
             .route("/ui/freshness", get(crate::http::freshness))
             .route_layer(middleware::from_fn_with_state(app, login)),

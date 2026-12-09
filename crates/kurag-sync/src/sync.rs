@@ -172,7 +172,7 @@ fn posix(p: &Path) -> String {
 
 /// {relative path: path} of the files under root matching include and not exclude (like os.walk: .git folders and
 /// symlinked folders are not entered). Folders holding a .rag.toml are added to markers.
-fn collect(
+pub fn collect(
     root: &Path,
     include: &[String],
     exclude: &[String],
@@ -619,6 +619,17 @@ impl Rag {
     pub fn take_work(&self) -> Result<Vec<Value>, Fail> {
         let v = self.call("/work/take", Some(&json!({})))?;
         Ok(v["requests"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// The asks from the screen waiting on the server: `[{"id", "kind", ...}]`.
+    pub fn take_asks(&self) -> Result<Vec<Value>, Fail> {
+        let v = self.call("/asks/take", Some(&json!({})))?;
+        Ok(v["asks"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// The answer to one ask.
+    pub fn answer_ask(&self, id: i64, answer: &Value) -> Result<(), Fail> {
+        self.put(&format!("/asks/{id}"), answer).map(|_| ())
     }
 
     /// The last and next run of every source, for the screen; also says this worker is alive.

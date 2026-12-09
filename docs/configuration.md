@@ -121,6 +121,21 @@ the server (or with a server older than this), it goes on with the file alone. T
 to show on the screen which value comes from the file. So the screen shows `sources.local.toml` too: keep secrets
 in the environment (`token_env`), never as values in the sources file.
 
+**Adding a source.** "Add a source" asks first which of three kinds:
+
+- **Folder**: choose folders under the roots (several), the files to read (PDF, EPUB, Markdown, text) and one
+  shelf: a `shelf` source with `map = {<shelf> = [folders]}`, `include`, and `prefer = ["epub", "pdf"]` when both are
+  read.
+- **URL, downloaded** and **URL, reference only**: paste a URL; kurag-sync looks at it (api.md "Asks") and offers its
+  feeds, sitemaps, the links of the page to the same site, or the page alone. One shelf, `on_gone`, `max_pages`; for a
+  download, the folder the pages are kept in (`dir`, under a root; default the cache). A `web` source with `fetch`
+  `download` or `reference`.
+
+Each kind takes a schedule (every day at 4:00, every 6 hours, every hour, Mondays at 4:00, or by hand only) and can
+be tried before saving (the first pages, or the files counted; nothing is sent). Saving adds the source on the screen
+like any other change, and offers to run it now. The sources list is grouped by the same kinds; other types (git,
+shelves) are added by name and type, then their keys.
+
 The page shows each value with its origin (file, changed on the screen, removed on the screen), sets a value back to
 the file's, and undoes all changes to a source. "Export the changes as TOML" gives the changed and added sources,
 merged with the file, as `[[source]]` blocks to put in place of the same sources in the file; after that, "All back
@@ -263,6 +278,7 @@ interval = 1.0                                 # seconds between requests to one
 extract = "trafilatura --output-format markdown --formatting --with-metadata --no-comments"   # the default
 on_gone = "keep"                               # keep (default) or delete: pages that answer 404 / 410 three runs in a row, or that the lists no longer name
 fetch = "download"                             # download (default): keep a copy of each page; reference: keep only the knowledge (below)
+# dir = "/srv/web/ai-blogs"                    # download: keep the pages in this folder (under a root, writable by kurag-sync), not the cache
 ```
 
 `[source.papers]` adds papers: each paper of Hugging Face Daily Papers on those days with at least `take` upvotes is
@@ -277,7 +293,7 @@ rest for the next run. On a 4 GB GPU with gemma3:12b mostly on the CPU a judgeme
 day (median), upvotes median 11, 9.7 papers a day with 20 or more, 2.8 with 50 or more; an HTML paper is about
 100,000 characters and 20 headings.
 
-A web source fetches its pages into `<data>/cache/web/<name>/pages/<host>/<path>.md` (a folder's URL becomes
+A web source fetches its pages into `<data>/cache/web/<name>/pages/<host>/<path>.md` (or `<dir>/<host>/<path>.md`; a page missing there is fetched whole, not asked if it changed) (a folder's URL becomes
 `index.md`, a query a short hash) and is then read like a dir source: change detection, namespaces, walls, chunks
 and deletes are the same, and its `include` defaults to Markdown, PDF and text. robots.txt of each host is obeyed
 (the group naming `kurag-sync`, else `*`; the longest matching rule wins). A page is asked with its ETag and

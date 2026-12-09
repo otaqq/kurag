@@ -43,6 +43,28 @@ const MSG = {
     colEnabled: "On", colChanged: "Changed", yes: "yes", no: "off",
     onScreen: "changed here", addedHere: "added here", wall: "wall",
     newSource: "New source", newName: "name (letters, digits, _ . -)", add: "Add",
+    addsrc: "Add a source", intro_addsrc: "Add a source of one of the three kinds; try it before saving.",
+    kind_folder: "Folder", kind_download: "URL, downloaded", kind_reference: "URL, reference only", kind_other: "Other types",
+    kindHelp_folder: "Books, PDFs and texts in a folder (local, NFS, …)", kindHelp_download: "Pages from URLs, kept on disk", kindHelp_reference: "Pages from URLs, only their text goes in (nothing kept on disk)",
+    addHelp_folder: "Choose the folders, the files to read and one shelf. kurag-sync reads them on the schedule.",
+    addHelp_download: "Paste a URL: kurag-sync looks at it and offers its feed, sitemap or links. The pages are fetched on the schedule and kept on disk.",
+    addHelp_reference: "Paste a URL: kurag-sync looks at it and offers its feed, sitemap or links. Only the pages' text goes to the shelf; nothing is kept on disk, so a page is fetched again when it changes.",
+    otherType: "Other types (git, shelves): name and type, then the keys", colPages: "Pages",
+    lookUrl: "Look", asking: "Asking kurag-sync…", noAnswer: "kurag-sync did not answer (is kurag-sync work running?)",
+    useFeed: (t, n) => `Feed: ${t} (${n} items)`, useSitemap: (u, n) => `Sitemap: ${u} (${n} pages)`, useSitemapIndex: (u, n) => `Sitemap index: ${u} (${n} sitemaps)`,
+    useLinks: (n, m) => `The links of this page to the same site (${n}${m < n ? `, the first ${m}` : ""})`, usePage: "This page only",
+    robotsNo: "robots.txt does not allow this page", crawlDelay: (s) => `Crawl-delay ${s} s`,
+    chooseFolders: "Folders and files", chosenN: (n) => `${n} chosen`, whereWhen: "Shelf and schedule", tryAndSave: "Try, then save",
+    sch_daily: "every day at 4:00", sch_every6h: "every 6 hours", sch_hourly: "every hour", sch_weekly: "Mondays at 4:00", sch_manual: "only when run by hand",
+    onGone: "Pages gone", gone_keep: "keep them", gone_delete: "remove them", maxPages: "Pages at most",
+    refNote: "Reference only: kurag-sync keeps only what it needs to see a change (URL, ETag, a hash); the text is in the shelf.",
+    dirHelp: "Where the pages are kept: kurag-sync's cache, or a folder under the roots (kurag-sync must be able to write there).",
+    dirDefault: "kurag-sync's cache (choose a folder…)",
+    preview: "Try", previewHelp: "Try reads a little (the first pages, or the files counted) and sends nothing.",
+    colTitle: "Title", colChars: "Letters", colHead: "Start of the text", previewPages: (n, m) => `${n} of the first ${m} pages read.`,
+    pdfNoText: "PDFs without text", pdfNotRead: "PDFs not read yet", sample: "For example",
+    nameTaken: "A source with this name exists.", savedAs: (n) => `Saved as “${n}” (added here; export as TOML on the sources page).`,
+    openSource: "Open the source",
     colKey: "Key", colValue: "Value", colToml: "In the TOML", colFrom: "From",
     from_toml: "TOML", from_screen: "here", from_removed: "removed here",
     edit: "Edit", save: "Save", cancel: "Cancel", remove: "Remove", backToToml: "Back to TOML",
@@ -111,6 +133,28 @@ const MSG = {
     colEnabled: "有効", colChanged: "変更", yes: "有効", no: "止め",
     onScreen: "ここで変更", addedHere: "ここで追加", wall: "壁",
     newSource: "情報源を足す", newName: "名前（英数字と _ . -）", add: "足す",
+    addsrc: "情報源を足す", intro_addsrc: "3 つの種類のどれかで情報源を足します。保存の前に試せます。",
+    kind_folder: "フォルダ", kind_download: "URL（ダウンロード）", kind_reference: "URL（参照だけ）", kind_other: "その他の type",
+    kindHelp_folder: "フォルダ（ローカル・NFS など）の本・PDF・テキスト", kindHelp_download: "URL のページを取って、ディスクに残す", kindHelp_reference: "URL のページを取って、本文だけを棚へ（ディスクに残さない）",
+    addHelp_folder: "フォルダと、読むファイルと、棚を 1 つ選びます。kurag-sync が予定どおりに読みます。",
+    addHelp_download: "URL を貼ると、kurag-sync がそこを調べて、feed・sitemap・リンクを選択肢に出します。ページは予定どおりに取り、ディスクに残します。",
+    addHelp_reference: "URL を貼ると、kurag-sync がそこを調べて、feed・sitemap・リンクを選択肢に出します。棚に入るのはページの本文だけで、ディスクには残しません。ページが変わると取り直します。",
+    otherType: "その他の type（git・shelves）: 名前と type を入れて、key を足す", colPages: "ページ",
+    lookUrl: "調べる", asking: "kurag-sync に聞いています…", noAnswer: "kurag-sync から答えがありません（kurag-sync work は動いていますか）",
+    useFeed: (t, n) => `feed: ${t}（${n} 件）`, useSitemap: (u, n) => `sitemap: ${u}（${n} ページ）`, useSitemapIndex: (u, n) => `sitemap の索引: ${u}（sitemap ${n} 個）`,
+    useLinks: (n, m) => `このページの、同じサイトへのリンク（${n} 件${m < n ? `。最初の ${m} 件` : ""}）`, usePage: "このページだけ",
+    robotsNo: "robots.txt がこのページを許していません", crawlDelay: (s) => `Crawl-delay ${s} 秒`,
+    chooseFolders: "フォルダとファイル", chosenN: (n) => `${n} 個選択`, whereWhen: "棚と予定", tryAndSave: "試して、保存",
+    sch_daily: "毎日 4:00", sch_every6h: "6 時間ごと", sch_hourly: "1 時間ごと", sch_weekly: "毎週月曜 4:00", sch_manual: "手で動かすときだけ",
+    onGone: "消えたページ", gone_keep: "残す", gone_delete: "消す", maxPages: "ページの上限",
+    refNote: "参照だけ: kurag-sync が残すのは、変わったかを見るためのもの（URL・ETag・ハッシュ）だけ。本文は棚にあります。",
+    dirHelp: "ページを置く場所: kurag-sync の cache か、roots の下のフォルダ（kurag-sync がそこに書けること）。",
+    dirDefault: "kurag-sync の cache（フォルダを選ぶ…）",
+    preview: "試す", previewHelp: "試すは、少しだけ（最初のページ、またはファイルの数え上げ）読み、何も送りません。",
+    colTitle: "題", colChars: "文字数", colHead: "本文の始まり", previewPages: (n, m) => `最初の ${m} ページのうち ${n} ページを読めた。`,
+    pdfNoText: "文字のない PDF", pdfNotRead: "まだ読んでいない PDF", sample: "例",
+    nameTaken: "この名前の情報源はもうあります。", savedAs: (n) => `「${n}」として保存しました（ここで追加。情報源の一覧から TOML に書き出せます）。`,
+    openSource: "情報源を開く",
     colKey: "key", colValue: "値", colToml: "TOML の値", colFrom: "出どころ",
     from_toml: "TOML", from_screen: "ここ", from_removed: "ここで外した",
     edit: "変える", save: "保存", cancel: "やめる", remove: "外す", backToToml: "TOML に戻す",
@@ -188,7 +232,7 @@ const PAGES = NAV.flatMap(([, p]) => p);
 
 function route() {
   const p = location.hash.replace(/^#\/?/, "").split("/");
-  return { name: PAGES.includes(p[0]) ? p[0] : "home", id: p[1] ? decodeURIComponent(p[1]) : null };
+  return { name: PAGES.includes(p[0]) || p[0] === "addsrc" ? p[0] : "home", id: p[1] ? decodeURIComponent(p[1]) : null };
 }
 
 const fmt = (n) => n.toLocaleString(lang);
@@ -437,7 +481,7 @@ const nextText = (sc) => !sc ? "—" : sc.off ? t("offSched") : sc.next === null
   : sc.next <= Date.now() / 1000 + 60 ? t("nextNow") : when(sc.next);
 
 function Sources({ src, onSrc }) {
-  const [name, setName] = useState(""), [type, setType] = useState("dir"), [err, setErr] = useState(null);
+  const [name, setName] = useState(""), [type, setType] = useState("git"), [err, setErr] = useState(null);
   const list = src.sources.filter(s => inScope(s.wall));
   const hidden = src.sources.length - list.length;
   const add = (e) => {
@@ -449,28 +493,194 @@ function Sources({ src, onSrc }) {
     <p class="help">${t("srcHelp")}</p>
     <p class="help">${src.base_at ? t("baseAt", when(src.base_at)) : html`<span class="warn">${t("noBase")}</span>`}</p>
     <${Worker} w=${src.worker} />
-    ${list.length ? html`<div class="scroll"><table>
-      <thead><tr><th>${t("colName")}</th><th>${t("colType")}</th><th>${t("colKind")}</th><th>${t("colLabel")}</th>
-        <th>${t("colSchedule")}</th><th>${t("colLast")}</th><th>${t("colNext")}</th><th>${t("colShelf")}</th><th>${t("colEnabled")}</th><th>${t("colFiles")}</th><th>${t("colChanged")}</th></tr></thead>
-      <tbody>${list.map(s => html`<tr class=${s.values.enabled === false ? "off" : ""}>
+    <h2>${t("newSource")}</h2>
+    <div class="tiles">${KINDS.map(k => html`<a class="tile" href=${"#/addsrc/" + k}><b>${t("kind_" + k)}</b><div class="small muted">${t("kindHelp_" + k)}</div></a>`)}</div>
+    ${[...KINDS, "other"].map(k => {
+      const rows = list.filter(s => kindOf(s.values) === k);
+      return rows.length ? html`<h2>${t("kind_" + k)}</h2><div class="scroll"><table>
+      <thead><tr><th>${t("colName")}</th>${k === "other" ? html`<th>${t("colType")}</th>` : null}<th>${t("colShelf")}</th>
+        <th>${t("colSchedule")}</th><th>${t("colLast")}</th><th>${t("colNext")}</th><th>${t("colEnabled")}</th><th>${t(k === "folder" || k === "other" ? "colFiles" : "colPages")}</th><th>${t("colChanged")}</th></tr></thead>
+      <tbody>${rows.map(s => html`<tr class=${s.values.enabled === false ? "off" : ""}>
         <td><a href=${"#/sources/" + encodeURIComponent(s.name)}>${s.name}</a>${s.wall ? html` <span class="chip">${t("wall")} ${s.wall}</span>` : null}</td>
-        <td>${show(s.values.type)}</td><td>${show(s.values.kind)}</td><td class="wrap">${show(s.values.label)}</td>
-        <td>${schedule(s.values)}</td><td>${when((s.schedule || {}).last)}</td>
-        <td>${nextText(s.schedule)}${(s.schedule || {}).queued ? html` <span class="chip on">${t("queuedN", s.schedule.queued)}</span>` : null}</td>
+        ${k === "other" ? html`<td>${show(s.values.type)}</td>` : null}
         <td>${shelf(s.values)}</td>
+        <td>${schedule(s.values) || show(s.values.kind)}</td><td>${when((s.schedule || {}).last)}</td>
+        <td>${nextText(s.schedule)}${(s.schedule || {}).queued ? html` <span class="chip on">${t("queuedN", s.schedule.queued)}</span>` : null}</td>
         <td>${s.values.enabled === false ? t("no") : t("yes")}</td>
         <td><${FileCounts} files=${s.files} /></td>
         <td>${!s.in_toml ? html`<span class="chip on">${t("addedHere")}</span>` : s.changed ? html`<span class="chip on">${t("onScreen")}</span>` : null}</td>
-      </tr>`)}</tbody></table></div>` : null}
+      </tr>`)}</tbody></table></div>` : null;
+    })}
     ${hidden ? html`<p class="help">${t("hiddenN", hidden)}</p>` : null}
-    <h2>${t("newSource")}</h2>
+    <details><summary>${t("otherType")}</summary>
     <form class="row-form" onSubmit=${add}>
       <input placeholder=${t("newName")} value=${name} onInput=${e => setName(e.target.value)} pattern="[A-Za-z0-9_.\-]+" required />
       <select value=${type} onChange=${e => setType(e.target.value)}>${["dir", "git", "shelf", "shelves", "web"].map(x => html`<option>${x}</option>`)}</select>
       <button>${t("add")}</button>
       ${err ? html`<span class="warn">${err}</span>` : null}
-    </form>
+    </form></details>
     <${Export} src=${{ ...src, sources: list }} />`;
+}
+
+// ---------- adding a source by its kind: a folder, a URL downloaded, a URL referenced (docs/configuration.md) ----------
+
+const KINDS = ["folder", "download", "reference"];
+const kindOf = (v) => v.type === "web" ? (v.fetch === "reference" ? "reference" : "download")
+  : ["dir", "shelf", "shelves"].includes(v.type) ? "folder" : "other";
+
+// Asks kurag-sync something through the server and waits for the answer (it looks every 5 seconds)
+async function askSync(body) {
+  const { id } = await send("POST", "ui/asks", body);
+  for (let i = 0; i < 100; i++) {
+    await new Promise(r => setTimeout(r, 1500));
+    const a = await get("ui/asks/" + id);
+    if (a.state === "answered") { if (a.answer && a.answer.error) throw new Error(a.answer.error); return a.answer; }
+    if (a.state === "unanswered") throw new Error(t("noAnswer"));
+  }
+  throw new Error(t("noAnswer"));
+}
+
+const SCHEDULES = [["daily", { cron: "0 4 * * *" }], ["every6h", { every: "6h" }], ["hourly", { every: "1h" }],
+  ["weekly", { cron: "0 4 * * 1" }], ["manual", {}]];
+const slug = (s) => (s || "").toLowerCase().replace(/^www\./, "").replace(/[^a-z0-9_.-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 40);
+
+// The common fields: name, shelf, schedule
+function Common({ v, set, ns }) {
+  const shelves = Object.keys(ns || {}).sort();
+  return html`
+    <label>${t("colName")} <input value=${v.name} onInput=${e => set({ name: e.target.value })} pattern="[A-Za-z0-9_.\-]+" required placeholder=${t("newName")} /></label>
+    <label>${t("colShelf")} <input list="shelves" value=${v.namespace} onInput=${e => set({ namespace: e.target.value })}
+      pattern="[a-z0-9_\-]+(\.[a-z0-9_\-]+)*" required placeholder=${t("nsPlaceholder")} class="grow" />
+      <datalist id="shelves">${shelves.map(s => html`<option value=${s} />`)}</datalist></label>
+    <label>${t("colSchedule")} <select value=${v.sched} onChange=${e => set({ sched: e.target.value })}>
+      ${SCHEDULES.map(([k]) => html`<option value=${k}>${t("sch_" + k)}</option>`)}</select></label>`;
+}
+
+// Folders under the roots, chosen with checkboxes (several), or one (single)
+function FolderChoose({ chosen, onChange, single }) {
+  const [d, setD] = useState(null), [q, setQ] = useState(""), [err, setErr] = useState(null);
+  useEffect(() => { get("ui/folders").then(setD, e => setErr(e.message)); }, []);
+  if (err) return html`<p class="warn">${err}</p>`;
+  if (!d) return html`<p class="muted">${t("loading")}</p>`;
+  if (!d.at) return html`<p class="empty">${t("noFolders")}</p>`;
+  const roots = d.roots.filter(r => inScope(r.wall));
+  if (!roots.length) return html`<p class="empty">${t("noRoots")}</p>`;
+  const rows = [];
+  for (const r of roots) for (const [rel, n] of r.dirs) rows.push({ path: rel ? `${r.path}/${rel}` : r.path, depth: rel ? rel.split("/").length : 0, n, root: !rel, r });
+  const ql = q.toLowerCase();
+  const hit = rows.filter(x => !ql || x.path.toLowerCase().includes(ql));
+  const shown = hit.slice(0, 400);
+  const toggle = (p) => onChange(single ? (chosen.includes(p) ? [] : [p]) : chosen.includes(p) ? chosen.filter(x => x !== p) : [...chosen, p]);
+  return html`
+    <div class="toolbar"><input type="search" placeholder=${t("filterFolders")} value=${q} onInput=${e => setQ(e.target.value)} />
+      <span class="muted">${t("shownOf", shown.length, hit.length)}</span>
+      ${chosen.length ? html`<span>${t("chosenN", chosen.length)}</span>` : null}</div>
+    <div class="scroll folders"><table><tbody>${shown.map(x => html`<tr>
+      <td><input type=${single ? "radio" : "checkbox"} checked=${chosen.includes(x.path)} onChange=${() => toggle(x.path)} /></td>
+      <td class="wrap"><span style=${`padding-left:${ql ? 0 : x.depth * 14}px`}><code>${ql || x.root ? x.path : x.path.split("/").pop()}</code></span>
+        ${x.r.wall ? html` <span class="chip">${t("wall")} ${x.r.wall}</span>` : null}</td>
+      <td class="num muted">${t("filesN", x.n)}</td></tr>`)}</tbody></table></div>`;
+}
+
+// What kurag-sync found at a URL, offered as choices
+function LookResult({ r, pick, setPick }) {
+  const opts = [];
+  for (const f of r.feeds || []) if (!f.error) opts.push({ key: "feed:" + f.url, label: t("useFeed", f.title || f.url, f.items), values: { feed: [f.url] } });
+  for (const m of r.sitemaps || []) opts.push({ key: "sitemap:" + m.url, label: t(m.index ? "useSitemapIndex" : "useSitemap", m.url, m.entries), values: { sitemap: [m.url] } });
+  if (r.links && r.links.count) opts.push({ key: "links", label: t("useLinks", r.links.count, r.links.urls.length), values: { urls: r.links.urls } });
+  opts.push({ key: "page", label: t("usePage"), values: { urls: [r.final_url || r.url] } });
+  useEffect(() => { if (!pick || !opts.some(o => o.key === pick.key)) setPick(opts[0]); }, [r]);
+  return html`
+    <p class="help">${r.title ? html`<b>${r.title}</b> · ` : null}<code>${r.final_url}</code> · HTTP ${r.status}
+      ${r.robots_allowed === false ? html` · <span class="warn">${t("robotsNo")}</span>` : null}
+      ${r.crawl_delay ? html` · ${t("crawlDelay", r.crawl_delay)}` : null}</p>
+    ${r.error ? html`<p class="warn">${r.error}</p>` : null}
+    <div class="choices">${opts.map(o => html`<label><input type="radio" name="what" checked=${pick && pick.key === o.key} onChange=${() => setPick(o)} /> ${o.label}</label>`)}</div>`;
+}
+
+function Preview({ p }) {
+  if (!p) return null;
+  if (p.pages) return html`<div class="scroll"><table><thead><tr><th>${t("colTitle")}</th><th class="num">${t("colChars")}</th><th>${t("colHead")}</th></tr></thead>
+    <tbody>${p.pages.map(x => html`<tr><td class="wrap">${x.title || x.file}<br /><code class="muted">${x.url}</code></td>
+      <td class="num">${fmt(x.chars)}</td><td class="wrap small">${x.head}</td></tr>`)}</tbody></table></div>
+    <p class="help">${t("previewPages", p.pages.length, p.tried)}</p>`;
+  return html`<div class="tiles">
+    <div class="tile"><div class="tile-n">${fmt(p.files)}</div>${t("files")}${p.truncated ? " +" : ""}</div>
+    ${Object.entries(p.by_type).map(([k, n]) => html`<div class="tile"><div class="tile-n">${fmt(n)}</div>${k || "?"}</div>`)}
+    <div class="tile"><div class="tile-n">${fmt(p.pdf_no_text)}</div>${t("pdfNoText")}</div>
+    <div class="tile"><div class="tile-n">${fmt(p.pdf_not_read)}</div>${t("pdfNotRead")}</div></div>
+    ${p.sample.length ? html`<p class="help">${t("sample")}: ${p.sample.slice(0, 5).map(s => html`<code>${s}</code> `)}</p>` : null}`;
+}
+
+const TYPES = [["pdf", ["**/*.pdf", "**/*.PDF"]], ["epub", ["**/*.epub"]], ["md", ["**/*.md"]], ["txt", ["**/*.txt"]]];
+
+function AddSource({ kind, src, ns, onSrc }) {
+  const web = kind !== "folder";
+  const [v, setV] = useState({ name: "", namespace: "", sched: "daily", url: "", folders: [], dir: [], types: ["pdf", "epub", "md", "txt"],
+    on_gone: "keep", max_pages: 200 });
+  const set = (o) => setV(x => ({ ...x, ...o }));
+  const [look, setLook] = useState(null), [pick, setPick] = useState(null), [prev, setPrev] = useState(null);
+  const [busy, setBusy] = useState(null), [err, setErr] = useState(null), [saved, setSaved] = useState(null);
+  if (!KINDS.includes(kind)) return html`<p class="empty">${t("notFound")}</p>`;
+  const draft = () => {
+    const sch = Object.fromEntries(SCHEDULES)[v.sched];
+    if (!web) {
+      const include = TYPES.filter(([k]) => v.types.includes(k)).flatMap(([, p]) => p);
+      return { type: "shelf", map: { [v.namespace]: v.folders.length === 1 ? v.folders[0] : v.folders }, include,
+        ...(v.types.includes("pdf") && v.types.includes("epub") ? { prefer: ["epub", "pdf"] } : {}), ...sch };
+    }
+    return { type: "web", namespace: v.namespace, fetch: kind, ...(pick ? pick.values : { urls: [v.url] }), on_gone: v.on_gone,
+      max_pages: Number(v.max_pages) || 200, ...(kind === "download" && v.dir.length ? { dir: v.dir[0] } : {}), ...sch };
+  };
+  const run = (what, f) => { setBusy(what); setErr(null); return f().then(x => { setBusy(null); return x; }, e => { setBusy(null); setErr(e.message); }); };
+  const doLook = (e) => {
+    e.preventDefault();
+    run("look", () => askSync({ kind: "look", url: v.url.trim() })).then(r => {
+      if (!r) return;
+      setLook(r); setPrev(null);
+      if (!v.name) { try { set({ name: slug(new URL(r.final_url || r.url).hostname) }); } catch { /* not a URL */ } }
+    });
+  };
+  const ready = v.name && v.namespace && (web ? look : v.folders.length && v.types.length);
+  const doPreview = () => run("preview", () => askSync({ kind: "preview", source: draft() })).then(p => p && setPrev(p));
+  const doSave = () => {
+    if (src.sources.some(s => s.name === v.name)) { setErr(t("nameTaken")); return; }
+    run("save", () => send("PUT", "ui/sources/" + encodeURIComponent(v.name), draft())).then(r => { if (r) { onSrc(r); setSaved(v.name); } });
+  };
+  const runNow = () => send("POST", "ui/sources/" + encodeURIComponent(saved) + "/run", {})
+    .then(r => { onSrc(r); location.hash = "#/sources/" + encodeURIComponent(saved); }, e => setErr(e.message));
+  if (saved) return html`<p>${t("savedAs", saved)}</p>
+    <div class="row-form"><button onClick=${runNow}>${t("runNow")}</button><a href=${"#/sources/" + encodeURIComponent(saved)}>${t("openSource")}</a></div>
+    ${err ? html`<p class="warn">${err}</p>` : null}`;
+  return html`
+    <p class="help">${t("addHelp_" + kind)}</p>
+    ${web ? html`
+      <h2>1. URL</h2>
+      <form class="row-form" onSubmit=${doLook}>
+        <input class="grow" type="url" required placeholder="https://…" value=${v.url} onInput=${e => set({ url: e.target.value })} />
+        <button disabled=${busy === "look"}>${busy === "look" ? t("asking") : t("lookUrl")}</button></form>
+      ${look ? html`<${LookResult} r=${look} pick=${pick} setPick=${setPick} />` : null}` : html`
+      <h2>1. ${t("chooseFolders")}</h2>
+      <${FolderChoose} chosen=${v.folders} onChange=${f => { set({ folders: f, ...(v.name || !f.length ? {} : { name: slug(f[0].split("/").pop()) }) }); setPrev(null); }} />
+      <div class="choices">${TYPES.map(([k]) => html`<label><input type="checkbox" checked=${v.types.includes(k)}
+        onChange=${() => set({ types: v.types.includes(k) ? v.types.filter(x => x !== k) : [...v.types, k] })} /> ${k.toUpperCase()}</label>`)}</div>`}
+    <h2>2. ${t("whereWhen")}</h2>
+    <div class="row-form"><${Common} v=${v} set=${set} ns=${ns} /></div>
+    ${web ? html`<div class="row-form">
+      <label>${t("onGone")} <select value=${v.on_gone} onChange=${e => set({ on_gone: e.target.value })}>
+        <option value="keep">${t("gone_keep")}</option><option value="delete">${t("gone_delete")}</option></select></label>
+      <label>${t("maxPages")} <input type="number" min="1" value=${v.max_pages} onInput=${e => set({ max_pages: e.target.value })} style="width:6em" /></label></div>
+      ${kind === "reference" ? html`<p class="help">${t("refNote")}</p>` : html`
+        <p class="help">${t("dirHelp")}</p>
+        <details><summary>${v.dir.length ? html`<code>${v.dir[0]}</code>` : t("dirDefault")}</summary>
+          <${FolderChoose} chosen=${v.dir} onChange=${d => set({ dir: d })} single=${true} /></details>`}` : null}
+    <h2>3. ${t("tryAndSave")}</h2>
+    <div class="row-form">
+      <button disabled=${!ready || !!busy} onClick=${doPreview}>${busy === "preview" ? t("asking") : t("preview")}</button>
+      <button disabled=${!ready || !!busy} onClick=${doSave}>${t("save")}</button>
+      <span class="muted">${t("previewHelp")}</span></div>
+    ${err ? html`<p class="warn">${err}</p>` : null}
+    <${Preview} p=${prev} />`;
 }
 
 // One key: shown, or edited in place (text for text, a box for true/false, JSON for the rest)
@@ -586,9 +796,9 @@ function App() {
     const id = setInterval(go, 5000);
     return () => clearInterval(id);
   }, []);
-  useEffect(() => { document.documentElement.lang = lang; document.title = "kurag · " + t(r.name) + (r.id ? " · " + r.id : ""); });
+  useEffect(() => { document.documentElement.lang = lang; document.title = "kurag · " + t(r.name) + (r.id ? " · " + (r.name === "addsrc" ? t("kind_" + r.id) : r.id) : ""); });
 
-  const where = t(r.name) + (r.id ? " · " + r.id : "");
+  const where = t(r.name) + (r.id ? " · " + (r.name === "addsrc" ? t("kind_" + r.id) : r.id) : "");
   const walls = s.src ? s.src.walls : [];
   const ns = s.ns && visibleNs(s.ns, walls);
   let body = null;
@@ -597,6 +807,7 @@ function App() {
   else if (r.name === "home") body = html`<${Home} ns=${ns} jobs=${jobs} walls=${walls} src=${s.src} />`;
   else if (r.name === "jobs") body = html`<p class="help">${t("jobsHelp")}</p><${JobTables} jobs=${jobs} walls=${walls} src=${s.src} recentMax=${200} />`;
   else if (r.name === "namespaces") body = html`<${Namespaces} ns=${ns} />`;
+  else if (r.name === "addsrc") body = html`<${AddSource} kind=${r.id} src=${s.src} ns=${ns} onSrc=${setSrc} />`;
   else if (r.name === "sources") body = r.id ? html`<${Source} src=${s.src} name=${r.id} onSrc=${setSrc} />` : html`<${Sources} src=${s.src} onSrc=${setSrc} />`;
   else body = html`<p class="empty">${t("notYet")}</p>`;
   return html`
@@ -613,7 +824,7 @@ function App() {
     </header>
     <div class="shell">
       <aside><nav>${NAV.map(([g, pages]) => html`<div class="group">${t(g)}</div>
-        ${pages.map(p => html`<a href=${"#/" + p} class=${p === r.name ? "on" : ""}>${t(p)}</a>`)}`)}</nav></aside>
+        ${pages.map(p => html`<a href=${"#/" + p} class=${p === r.name || (p === "sources" && r.name === "addsrc") ? "on" : ""}>${t(p)}</a>`)}`)}</nav></aside>
       <main class=${r.name === "graph" ? "full" : ""}>
         <p class="help intro">${t("intro_" + r.name)}</p>
         ${body}

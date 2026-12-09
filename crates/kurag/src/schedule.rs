@@ -3,6 +3,9 @@
 //! what kurag-sync cannot know by itself and what the screen shows:
 //! - run requests: "run once now" from the screen or the API, and push webhooks; `work` takes them
 //!   (`POST /work/take`) and runs them;
+//! - asks: short questions from the screen that need kurag-sync's reach (look at a URL, preview a draft source);
+//!   `work` takes them every few seconds (`POST /asks/take`) and answers (`PUT /asks/<id>`); the screen reads the
+//!   answer (`GET /ui/asks/<id>`);
 //! - the schedule as `work` last reported it (`PUT /schedule`): per source the last and the next run, and when the
 //!   worker last spoke (it is alive while it reports, every minute).
 
@@ -17,6 +20,10 @@ use crate::sources::DB;
 
 /// A worker that has not reported for this long is shown as not running
 const ALIVE: f64 = 180.0;
+/// What can be asked of kurag-sync from the screen
+pub const ASKS: &[&str] = &["look", "preview"];
+/// An ask not taken, or taken and not answered, within this long is given up
+const ASK_WAIT: f64 = 120.0;
 
 pub struct Schedule {
     db: Mutex<Connection>,
@@ -38,7 +45,9 @@ impl Schedule {
             "PRAGMA journal_mode = WAL;
              CREATE TABLE IF NOT EXISTS run_requests (id INTEGER PRIMARY KEY, source TEXT NOT NULL, started_by TEXT NOT NULL,
                minutes REAL, at REAL NOT NULL, taken_at REAL);
-             CREATE TABLE IF NOT EXISTS schedule (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL, at REAL NOT NULL);",
+             CREATE TABLE IF NOT EXISTS schedule (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL, at REAL NOT NULL);
+             CREATE TABLE IF NOT EXISTS asks (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, at REAL NOT NULL,
+               taken_at REAL, answer TEXT, answered_at REAL);",
         )?;
         Ok(Schedule { db: Mutex::new(db) })
     }
@@ -80,6 +89,83 @@ impl Schedule {
         }
         tx.commit()?;
         Ok(Value::Array(list.into_iter().map(|(_, v)| v).collect()))
+    }
+
+    /// A question for kurag-sync: `{"kind": "look" | "preview", ...}`. Its id.
+    pub fn ask(&self, body: &Value) -> Result<i64, String> {
+        let kind = body["kind"].as_str().unwrap_or("");
+        if !ASKS.contains(&kind) {
+            return Err(format!("kind is one of {}", ASKS.join(", ")));
+        }
+        let db = self.db.lock().unwrap();
+        let t = now();
+        // answers are read within minutes; old ones are of no use
+        db.execute("DELETE FROM asks WHERE at < ?1", [t - 86400.0])
+            .map_err(|e| format!("database: {e}"))?;
+        db.execute(
+            "INSERT INTO asks (kind, body, at) VALUES (?1, ?2, ?3)",
+            params![kind, body.to_string(), t],
+        )
+        .map_err(|e| format!("database: {e}"))?;
+        Ok(db.last_insert_rowid())
+    }
+
+    /// The waiting asks, now taken: `[{"id", ...body}]`. Asks nobody took within ASK_WAIT are dropped.
+    pub fn take_asks(&self) -> rusqlite::Result<Value> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        let t = now();
+        let list = tx
+            .prepare("SELECT id, body FROM asks WHERE taken_at IS NULL AND at > ?1 ORDER BY id")?
+            .query_map([t - ASK_WAIT], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, _) in &list {
+            tx.execute("UPDATE asks SET taken_at = ?2 WHERE id = ?1", params![id, t])?;
+        }
+        tx.commit()?;
+        Ok(Value::Array(
+            list.into_iter()
+                .map(|(id, b)| {
+                    let mut v: Value = serde_json::from_str(&b).unwrap_or(json!({}));
+                    v["id"] = json!(id);
+                    v
+                })
+                .collect(),
+        ))
+    }
+
+    /// kurag-sync's answer to an ask (any JSON; `{"error": ...}` when it failed). False when there is no such ask.
+    pub fn answer(&self, id: i64, answer: &Value) -> rusqlite::Result<bool> {
+        let n = self.db.lock().unwrap().execute(
+            "UPDATE asks SET answer = ?2, answered_at = ?3 WHERE id = ?1",
+            params![id, answer.to_string(), now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// `{"id", "kind", "state": "waiting" | "taken" | "answered" | "unanswered", "answer"}`; None when unknown.
+    /// Unanswered: nobody took it within ASK_WAIT (no worker), or the worker did not answer within ASK_WAIT.
+    pub fn asked(&self, id: i64) -> rusqlite::Result<Option<Value>> {
+        let db = self.db.lock().unwrap();
+        let row: Option<(String, f64, Option<f64>, Option<String>)> = db
+            .query_row("SELECT kind, at, taken_at, answer FROM asks WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .optional()?;
+        Ok(row.map(|(kind, at, taken, answer)| {
+            let t = now();
+            let state = match (&answer, taken) {
+                (Some(_), _) => "answered",
+                (None, None) if t - at > ASK_WAIT => "unanswered",
+                (None, None) => "waiting",
+                (None, Some(tk)) if t - tk > ASK_WAIT => "unanswered",
+                (None, Some(_)) => "taken",
+            };
+            let answer = answer
+                .and_then(|a| serde_json::from_str::<Value>(&a).ok())
+                .unwrap_or(Value::Null);
+            json!({"id": id, "kind": kind, "state": state, "answer": answer})
+        }))
     }
 
     /// The worker's report: `{"machine", "sources": {name: {"last", "next"}}}`.
@@ -182,6 +268,30 @@ mod tests {
         let v = s.view().unwrap();
         assert_eq!(v["worker"]["alive"], true);
         assert_eq!(v["sources"]["docs"]["next"], 2.0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn asks() {
+        let dir = std::env::temp_dir().join(format!("kurag-asks-{}", std::process::id()));
+        let s = Schedule::open(&dir).unwrap();
+        assert!(s.ask(&json!({"kind": "fly"})).is_err());
+        let id = s.ask(&json!({"kind": "look", "url": "https://example.org/"})).unwrap();
+        assert_eq!(s.asked(id).unwrap().unwrap()["state"], "waiting");
+        let taken = s.take_asks().unwrap();
+        assert_eq!(
+            (taken[0]["id"].as_i64(), taken[0]["url"].as_str()),
+            (Some(id), Some("https://example.org/"))
+        );
+        assert_eq!(s.take_asks().unwrap(), json!([]));
+        assert_eq!(s.asked(id).unwrap().unwrap()["state"], "taken");
+        assert!(s.answer(id, &json!({"feeds": []})).unwrap());
+        let v = s.asked(id).unwrap().unwrap();
+        assert_eq!(
+            (v["state"].as_str(), v["answer"]["feeds"].is_array()),
+            (Some("answered"), true)
+        );
+        assert!(!s.answer(id + 1, &json!({})).unwrap() && s.asked(id + 1).unwrap().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

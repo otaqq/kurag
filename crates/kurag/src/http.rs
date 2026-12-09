@@ -111,6 +111,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sources/{name}/run", post(source_run_api))
         .route("/work/take", post(work_take))
         .route("/schedule", get(schedule_view).put(schedule_report))
+        .route("/asks/take", post(asks_take))
+        .route("/asks/{id}", put(ask_answer))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     #[allow(unused_mut)]
     let mut routes = Router::new()
@@ -183,6 +185,42 @@ pub(crate) async fn source_run_ui(
 /// kurag-sync `work` takes the waiting requests.
 async fn work_take(State(app): S) -> Answer<Value> {
     blocking(move || Ok(Json(json!({"requests": app.schedule.take()?})))).await
+}
+
+/// kurag-sync `work` takes the waiting asks (every few seconds).
+async fn asks_take(State(app): S) -> Answer<Value> {
+    blocking(move || Ok(Json(json!({"asks": app.schedule.take_asks()?})))).await
+}
+
+/// kurag-sync's answer to an ask.
+async fn ask_answer(State(app): S, Path(id): Path<i64>, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        if !app.schedule.answer(id, &body)? {
+            return Err(not_found(format!("no ask {id}")));
+        }
+        Ok(Json(json!({"ok": true})))
+    })
+    .await
+}
+
+/// The screen asks kurag-sync something (look at a URL, preview a draft source): `{"id"}`.
+pub(crate) async fn ask_ui(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        let id = app.schedule.ask(&body).map_err(unprocessable)?;
+        Ok(Json(json!({"id": id})))
+    })
+    .await
+}
+
+/// The state of an ask and, once there, kurag-sync's answer.
+pub(crate) async fn asked_ui(State(app): S, Path(id): Path<i64>) -> Answer<Value> {
+    blocking(move || {
+        app.schedule
+            .asked(id)?
+            .map(Json)
+            .ok_or_else(|| not_found(format!("no ask {id}")))
+    })
+    .await
 }
 
 async fn schedule_view(State(app): S) -> Answer<Value> {
