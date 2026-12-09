@@ -137,7 +137,8 @@ like any other change, and offers to run it now. The sources list is grouped by 
 shelves) are added by name and type, then their keys.
 
 The page shows each value with its origin (file, changed on the screen, removed on the screen), sets a value back to
-the file's, and undoes all changes to a source. "Export the changes as TOML" gives the changed and added sources,
+the file's, and undoes all changes to a source. Tables of names to folders or shelves (`map`, `folders`, `files`) are
+edited row by row (the name, each folder, rows added and removed, a filter); other keys as text or JSON. "Export the changes as TOML" gives the changed and added sources,
 merged with the file, as `[[source]]` blocks to put in place of the same sources in the file; after that, "All back
 to TOML" on the screen drops the changes.
 
