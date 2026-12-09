@@ -9,7 +9,7 @@ use toml::{Table, Value};
 /// The config file, then `<name>.local.toml` next to it (not in git, like .env: places that should not be on
 /// record). A local `[[source]]` replaces the shared one of the same name, new names are added after the shared
 /// ones; local tables `[rag]`, `[text]`, `[extract]` and `[kinds]` replace the shared one's keys; a local `walls`
-/// replaces the shared list.
+/// replaces the shared list; local `roots` are added to the shared ones (places not on record).
 pub fn load(path: &Path) -> Result<Table, String> {
     let read = |p: &Path| -> Result<Table, String> {
         let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -45,6 +45,14 @@ pub fn load(path: &Path) -> Result<Table, String> {
         if let Some(w) = extra.get("walls") {
             cfg.insert("walls".into(), w.clone());
         }
+        if let Some(Value::Array(more)) = extra.get("roots") {
+            let mut all = match cfg.get("roots") {
+                Some(Value::Array(a)) => a.clone(),
+                _ => Vec::new(),
+            };
+            all.extend(more.iter().cloned());
+            cfg.insert("roots".into(), Value::Array(all));
+        }
     }
     Ok(cfg)
 }
@@ -53,15 +61,21 @@ pub fn load(path: &Path) -> Result<Table, String> {
 pub fn sources_json(cfg: &Table) -> serde_json::Value {
     let list = cfg.get("source").cloned().unwrap_or(Value::Array(Vec::new()));
     let walls = cfg.get("walls").cloned().unwrap_or(Value::Array(Vec::new()));
+    let roots: Vec<serde_json::Value> = crate::roots::roots(cfg)
+        .into_iter()
+        .map(|r| serde_json::json!({"path": r.path, "wall": r.wall}))
+        .collect();
     serde_json::json!({
         "sources": serde_json::to_value(list).unwrap_or_default(),
         "walls": serde_json::to_value(walls).unwrap_or_default(),
+        "roots": roots,
     })
 }
 
 /// Lays the screen's changes (`{name: {key: value or null}}`) over the sources of the file: a value sets the key,
-/// null removes it; a name the file does not have is a source added on the screen, put after the others. Returns
-/// the names of the sources changed.
+/// null removes it; a name the file does not have is a source added on the screen, put after the others. A key that
+/// names folders or files (path, map, folders, files) is taken only when every one lies under a root of the file
+/// (`roots`); otherwise the file's value stays and the log says why. Returns the names of the sources changed.
 pub fn apply_screen(
     cfg: &mut Table,
     overrides: &serde_json::Map<String, serde_json::Value>,
@@ -70,6 +84,7 @@ pub fn apply_screen(
         Some(Value::Array(a)) => a.clone(),
         _ => Vec::new(),
     };
+    let roots = crate::roots::roots(cfg);
     let mut changed = Vec::new();
     for (name, keys) in overrides {
         let keys = keys
@@ -91,6 +106,17 @@ pub fn apply_screen(
         };
         for (k, v) in keys {
             if k == "name" {
+                continue;
+            }
+            let outside: Vec<String> = crate::roots::paths_of(k, v)
+                .into_iter()
+                .filter(|p| !crate::roots::under(p, &roots))
+                .collect();
+            if !outside.is_empty() {
+                crate::extract::log(&format!(
+                    "screen: source {name}, {k}: {} not under the roots of the sources file; the file's value is kept",
+                    outside.join(", ")
+                ));
                 continue;
             }
             if v.is_null() {
@@ -149,12 +175,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("kura.toml"),
-            "[rag]\nurl = \"http://a\"\napi_key_env = \"K\"\n[extract]\nmodel = \"m\"\n",
+            "roots = [\"/shared\"]\n[rag]\nurl = \"http://a\"\napi_key_env = \"K\"\n[extract]\nmodel = \"m\"\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("kura.local.toml"),
-            "[rag]\nurl = \"http://b\"\n[[source]]\nname = \"a\"\nkind = \"local\"\n\
+            "roots = [{path = \"/mine\", wall = \"w\"}]\n[rag]\nurl = \"http://b\"\n[[source]]\nname = \"a\"\nkind = \"local\"\n\
                                                     [[source]]\nname = \"c\"\n",
         )
         .unwrap();
@@ -174,6 +200,7 @@ mod tests {
         assert_eq!(string(table(&cfg, "rag"), "url").as_deref(), Some("http://b"));
         assert_eq!(string(table(&cfg, "rag"), "api_key_env").as_deref(), Some("K"));
         assert_eq!(string(table(&cfg, "extract"), "model").as_deref(), Some("m"));
+        assert_eq!(cfg["roots"].as_array().map(Vec::len), Some(2));
         let env = load_env(&dir.join(".env"));
         assert_eq!((env["K"].as_str(), env["X"].as_str()), ("secret", "1"));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -181,7 +208,7 @@ mod tests {
 
     #[test]
     fn screen_over_file() {
-        let mut cfg: Table = "walls = [\"w\"]\n[[source]]\nname = \"a\"\ntype = \"dir\"\ncron = \"0 3 * * *\"\n\
+        let mut cfg: Table = "walls = [\"w\"]\nroots = [\"/p\", \"/q\"]\n[[source]]\nname = \"a\"\ntype = \"dir\"\ncron = \"0 3 * * *\"\n\
                               [source.map]\n\"x.b\" = \"/b\"\n\"x.a\" = \"/a\"\n"
             .parse()
             .unwrap();
@@ -204,5 +231,16 @@ mod tests {
         assert_eq!(list[0]["enabled"].as_bool(), Some(false));
         assert_eq!(list[1]["name"].as_str(), Some("n"));
         assert_eq!(list[1]["path"].as_array().unwrap().len(), 2);
+        // paths from the screen only under the roots of the file
+        let mut cfg: Table = "roots = [\"/ok\"]\n[[source]]\nname = \"a\"\ntype = \"dir\"\npath = \"/old\"\n"
+            .parse()
+            .unwrap();
+        let over = serde_json::json!({"a": {"path": "/etc", "label": "x"}, "b": {"type": "dir", "path": ["/ok/b"]}});
+        apply_screen(&mut cfg, over.as_object().unwrap()).unwrap();
+        let list = cfg["source"].as_array().unwrap();
+        assert_eq!(list[0]["path"].as_str(), Some("/old"));
+        assert_eq!(list[0]["label"].as_str(), Some("x"));
+        assert_eq!(list[1]["path"][0].as_str(), Some("/ok/b"));
+        assert_eq!(sources_json(&cfg)["roots"][0]["path"], "/ok");
     }
 }

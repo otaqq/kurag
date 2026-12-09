@@ -59,6 +59,7 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
                 put(crate::http::source_override).delete(crate::http::source_reset),
             )
             .route("/ui/sources/{name}/files", get(crate::http::source_files))
+            .route("/ui/folders", get(crate::http::folders_view))
             .route_layer(middleware::from_fn_with_state(app, login)),
     )
 }

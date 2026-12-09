@@ -21,6 +21,7 @@ mod extract;
 mod html;
 mod pystr;
 mod read;
+mod roots;
 mod split;
 mod sync;
 
@@ -149,7 +150,7 @@ struct Setup {
     rag: sync::Rag,
 }
 
-fn setup(a: &Args) -> Result<Setup, String> {
+fn setup(a: &Args, cmd: &str) -> Result<Setup, String> {
     let config_path = a.config.clone().unwrap_or_else(|| PathBuf::from("sources.toml"));
     let mut cfg = config::load(&config_path)?;
     let env_file = a.env_file.clone().unwrap_or_else(|| config_path.with_file_name(".env"));
@@ -172,6 +173,14 @@ fn setup(a: &Args) -> Result<Setup, String> {
             log(&format!("sources from the screen not read ({e}); the file alone"))
         }
     }
+    // the folders under the roots, for the screen to offer (not for status: it only reads)
+    let roots = roots::roots(&cfg);
+    if cmd != "status"
+        && !roots.is_empty()
+        && let Err(sync::Fail::Http(e) | sync::Fail::Net(e)) = rag.report_folders(&roots::folders(&roots))
+    {
+        log(&format!("folders under the roots not sent: {e}"));
+    }
     let data = a.data.clone().unwrap_or_else(|| {
         let base = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
@@ -187,7 +196,7 @@ fn setup(a: &Args) -> Result<Setup, String> {
 }
 
 fn sync_command(cmd: &str, a: Args) -> i32 {
-    let s = match setup(&a) {
+    let s = match setup(&a, cmd) {
         Ok(s) => s,
         Err(e) => {
             log(&format!("error: {e}"));

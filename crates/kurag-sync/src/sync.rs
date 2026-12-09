@@ -202,9 +202,11 @@ struct FolderCfg {
     files: Vec<(String, String)>,
 }
 
-/// Which namespace a file of a shelf source goes to, from the nearest setting above it: a [[file]] entry of a
-/// .rag.toml, a .rag.toml's namespace, a folder of [source.map]. In one folder the .rag.toml wins over the map. A
-/// .rag.toml that cannot be read, or names a namespace on the wrong side of a wall, stops the files under it.
+/// Which namespace a file of a shelf source goes to: the source's `files` (exact path; set on the screen) first, then
+/// the nearest setting above it: a folder of the source's `folders` (set on the screen), a [[file]] entry of a
+/// .rag.toml, a .rag.toml's namespace, a folder of [source.map]. In one folder `folders` wins over the .rag.toml and
+/// the .rag.toml over the map. A .rag.toml that cannot be read, or names a namespace on the wrong side of a wall,
+/// stops the files under it; a `folders` or `files` entry like that is left out.
 struct Folders<'a> {
     name: String,
     wall: Option<String>,
@@ -214,6 +216,9 @@ struct Folders<'a> {
     configs: HashMap<PathBuf, Option<Result<FolderCfg, ()>>>,
     markers: HashSet<PathBuf>,
     bad: usize,
+    /// the source's `folders` and `files`: path -> namespace
+    screen_folders: HashMap<PathBuf, String>,
+    screen_files: HashMap<PathBuf, String>,
 }
 
 impl<'a> Folders<'a> {
@@ -228,7 +233,7 @@ impl<'a> Folders<'a> {
             }
         }
         let wall = map.iter().find_map(|(ns, _)| wall_of(ns, walls));
-        Folders {
+        let mut f = Folders {
             name: s(src, "name").unwrap_or("").into(),
             wall,
             walls,
@@ -236,7 +241,48 @@ impl<'a> Folders<'a> {
             configs: HashMap::new(),
             markers: HashSet::new(),
             bad: 0,
+            screen_folders: HashMap::new(),
+            screen_files: HashMap::new(),
+        };
+        for key in ["folders", "files"] {
+            for (path, ns) in src.get(key).and_then(Toml::as_table).into_iter().flatten() {
+                let ok = ns
+                    .as_str()
+                    .ok_or_else(|| "a namespace is a string".to_string())
+                    .and_then(|ns| f.allowed(ns).map(|()| ns.to_string()));
+                match ok {
+                    Ok(ns) => {
+                        let p = PathBuf::from(path.trim_end_matches('/'));
+                        if key == "folders" {
+                            f.screen_folders.insert(p, ns)
+                        } else {
+                            f.screen_files.insert(p, ns)
+                        };
+                    }
+                    Err(e) => {
+                        f.bad += 1;
+                        log(&format!("{}: {key} {path}: {e}; left out", f.name));
+                    }
+                }
+            }
         }
+        f
+    }
+
+    /// A namespace this source may send to: a good name, on its side of the walls.
+    fn allowed(&self, ns: &str) -> Result<(), String> {
+        if !is_namespace(ns) {
+            return Err(format!("bad namespace name {ns:?}"));
+        }
+        let w = wall_of(ns, self.walls);
+        if w != self.wall {
+            return Err(match (&w, &self.wall) {
+                (Some(w), _) => format!("namespace {ns} is behind the wall {w}; this source is not"),
+                (None, Some(mine)) => format!("namespace {ns} is outside the wall {mine} of this source"),
+                _ => unreachable!(),
+            });
+        }
+        Ok(())
     }
 
     fn config(&mut self, folder: &Path) -> Option<&Result<FolderCfg, ()>> {
@@ -297,25 +343,21 @@ impl<'a> Folders<'a> {
             }
         }
         for ns in namespace.iter().chain(files.iter().map(|(_, n)| n)) {
-            if !is_namespace(ns) {
-                return Err(format!("bad namespace name {ns:?}"));
-            }
-            let w = wall_of(ns, self.walls);
-            if w != self.wall {
-                return Err(match (&w, &self.wall) {
-                    (Some(w), _) => format!("namespace {ns} is behind the wall {w}; this source is not"),
-                    (None, Some(mine)) => format!("namespace {ns} is outside the wall {mine} of this source"),
-                    _ => unreachable!(),
-                });
-            }
+            self.allowed(ns)?;
         }
         Ok(FolderCfg { namespace, files })
     }
 
     /// (namespace before sub, or None; which setting decided it) for a file under top (a mapped folder).
     fn subject(&mut self, path: &Path, top: &Path) -> (Option<String>, String) {
+        if let Some(ns) = self.screen_files.get(path) {
+            return (Some(ns.clone()), "files (screen)".into());
+        }
         let mut folder = path.parent().unwrap_or(Path::new("/")).to_path_buf();
         loop {
+            if let Some(ns) = self.screen_folders.get(&folder) {
+                return (Some(ns.clone()), format!("folders ({}, screen)", folder.display()));
+            }
             match self.config(&folder) {
                 Some(Err(())) => return (None, format!("{} (broken)", folder.join(FOLDER_CONFIG).display())),
                 Some(Ok(c)) => {
@@ -559,6 +601,11 @@ impl Rag {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default())
+    }
+
+    /// The folders under the roots (`PUT /folders`), for the screen to offer.
+    pub fn report_folders(&self, body: &Value) -> Result<(), Fail> {
+        self.put("/folders", body).map(|_| ())
     }
 
     /// What one source's files gave in this run (`PUT /sources/<name>/files`), for the screen.
@@ -1405,6 +1452,39 @@ mod tests {
         assert!(!files.contains_key(&key("bad/e.pdf")));
         assert_eq!(bad, 1);
         assert_eq!(origins[&key("bad/e.pdf")].0, None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn screen_folders_and_files() {
+        let d = tmp("screen");
+        let top = d.join("books");
+        std::fs::create_dir_all(top.join("alg")).unwrap();
+        std::fs::write(top.join("alg/a.pdf"), "x").unwrap();
+        std::fs::write(top.join("alg/b.pdf"), "x").unwrap();
+        std::fs::write(top.join("c.pdf"), "x").unwrap();
+        // the .rag.toml of the folder loses to the screen's folders
+        std::fs::write(top.join("alg/.rag.toml"), "namespace = \"math.old\"\n").unwrap();
+        let p = |x: &str| posix(&top.join(x));
+        let src: Table = format!(
+            "name = \"b\"\ntype = \"shelf\"\n[map]\n\"math\" = \"{}\"\n[folders]\n\"{}\" = \"math.alg\"\n\
+             [files]\n\"{}\" = \"math.one\"\n\"{}\" = \"private.x\"\n",
+            top.display(),
+            p("alg"),
+            p("alg/b.pdf"),
+            p("c.pdf")
+        )
+        .parse()
+        .unwrap();
+        let walls = vec!["private".to_string()];
+        let mut origins = Origins::new();
+        let (_, ns, bad) = shelf_files(&src, &["**/*.pdf".into()], &[], &walls, Some(&mut origins));
+        let key = |x: &str| p(x).trim_start_matches('/').to_string();
+        assert_eq!(ns[&key("alg/a.pdf")], "math.alg");
+        assert_eq!(ns[&key("alg/b.pdf")], "math.one");
+        assert_eq!(ns[&key("c.pdf")], "math"); // the files entry behind a wall is left out
+        assert_eq!(bad, 1);
+        assert!(origins[&key("alg/a.pdf")].1.contains("screen"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

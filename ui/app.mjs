@@ -57,6 +57,13 @@ const MSG = {
     filterPath: "part of the path", more: "more", colPath: "Path", colParts: "Parts", colRead: "Last read",
     exportToml: "Export the changes as TOML", exportHelp: "The sources changed or added here, merged with the file, as [[source]] blocks: put them in place of the same sources in the sources file (or sources.local.toml), then undo the changes here with “All back to TOML”.",
     copy: "Copy", copied: "Copied", nothingChanged: "Nothing is changed here.",
+    pickFolder: "Choose a folder", hideFolders: "Hide the folders",
+    foldersHelp: "Folders under the roots of the sources file (roots), as kurag-sync last listed them. Only these can be set here.",
+    noRoots: "The sources file names no roots: add roots = [\"/path\", ...] at its top to choose folders here.",
+    foldersAt: (t) => `Listed by kurag-sync: ${t}`, noFolders: "kurag-sync has not listed the folders yet (it does on run and shelves).",
+    truncated: "(cut: too deep or too many folders)", filterFolders: "part of the folder path", shownOf: (a, b) => `${a} of ${b} shown`,
+    usePath: "Use as path", addPath: "Add to path", mapTo: "Map to a namespace…", folderNs: "Namespace of this folder…", fileNs: "Namespace of this file…",
+    nsPlaceholder: "namespace (e.g. it.docs)", ok: "OK", filesN: (n) => `${n} files`,
   },
   ja: {
     g_find: "探す", g_knowledge: "知識", g_run: "動かす",
@@ -102,6 +109,13 @@ const MSG = {
     filterPath: "path の一部", more: "続き", colPath: "path", colParts: "部分", colRead: "最後に読んだ時刻",
     exportToml: "変更を TOML で書き出す", exportHelp: "ここで変えた・足した情報源を、ファイルの値と重ねて [[source]] の形で出します。情報源のファイル（か sources.local.toml）の同じ情報源と置き換えてから、ここの「全部 TOML に戻す」で変更を取り消します。",
     copy: "コピー", copied: "コピーしました", nothingChanged: "ここで変えたものはありません。",
+    pickFolder: "フォルダを選ぶ", hideFolders: "フォルダを隠す",
+    foldersHelp: "情報源のファイルの roots の下のフォルダ（kurag-sync が最後に調べたもの）。ここで選べるのは、この中だけ。",
+    noRoots: "情報源のファイルに roots がありません。ここでフォルダを選ぶには、ファイルの一番上に roots = [\"/path\", ...] を足してください。",
+    foldersAt: (t) => `kurag-sync が調べた時刻: ${t}`, noFolders: "kurag-sync がまだフォルダを調べていません（run と shelves のたびに調べます）。",
+    truncated: "（深すぎるか多すぎて、途中まで）", filterFolders: "フォルダの path の一部", shownOf: (a, b) => `${b} 件のうち ${a} 件`,
+    usePath: "path にする", addPath: "path に足す", mapTo: "棚に割り当てる…", folderNs: "このフォルダの棚…", fileNs: "このファイルの棚…",
+    nsPlaceholder: "棚（namespace。例: it.docs）", ok: "OK", filesN: (n) => `ファイル ${n}`,
   },
 };
 
@@ -234,7 +248,55 @@ function Export({ src }) {
         <pre class="toml">${text}</pre>`}`;
 }
 
-function Files({ name, report, counts }) {
+// A button that asks for a namespace in place, then calls onOk(namespace)
+function AskNs({ label, onOk }) {
+  const [open, setOpen] = useState(false), [v, setV] = useState("");
+  if (!open) return html`<button onClick=${() => setOpen(true)}>${label}</button>`;
+  return html`<form class="inline" onSubmit=${e => { e.preventDefault(); if (v.trim()) { onOk(v.trim()); setOpen(false); setV(""); } }}>
+    <input placeholder=${t("nsPlaceholder")} value=${v} onInput=${e => setV(e.target.value)} pattern="[a-z0-9_\-]+(\.[a-z0-9_\-]+)*" autofocus />
+    <button>${t("ok")}</button><button type="button" onClick=${() => setOpen(false)}>${t("cancel")}</button></form>`;
+}
+
+const asList = (v) => v === undefined || v === null ? [] : Array.isArray(v) ? v : [v];
+
+// The folders under the roots; what a folder can become depends on the source's type
+function FolderPicker({ s, save }) {
+  const [d, setD] = useState(null), [q, setQ] = useState(""), [err, setErr] = useState(null);
+  useEffect(() => { get("ui/folders").then(setD, e => setErr(e.message)); }, []);
+  if (err) return html`<p class="warn">${err}</p>`;
+  if (!d) return html`<p class="muted">${t("loading")}</p>`;
+  const roots = d.roots.filter(r => inScope(r.wall));
+  if (!d.at) return html`<p class="empty">${t("noFolders")}</p>`;
+  const type = s.values.type, v = s.values;
+  const rows = [];
+  for (const r of roots) for (const [rel, n] of r.dirs) rows.push({ path: rel ? `${r.path}/${rel}` : r.path, depth: rel ? rel.split("/").length : 0, n, root: !rel, r });
+  const ql = q.toLowerCase();
+  const hit = rows.filter(x => !ql || x.path.toLowerCase().includes(ql));
+  const shown = hit.slice(0, 400);
+  const actions = (x) => {
+    const a = [];
+    if (type === "dir" || type === "shelves") a.push(html`<button onClick=${() => save("path", x.path)}>${t("usePath")}</button>`);
+    if (type === "dir" && v.path && !asList(v.path).includes(x.path)) a.push(html`<button onClick=${() => save("path", [...asList(v.path), x.path])}>${t("addPath")}</button>`);
+    if (type === "shelf") a.push(html`<${AskNs} label=${t("mapTo")} onOk=${ns => {
+      const map = { ...(v.map || {}) };
+      map[ns] = map[ns] === undefined ? x.path : [...new Set([...asList(map[ns]), x.path])];
+      save("map", map);
+    }} />`);
+    if (type === "shelf" || type === "shelves") a.push(html`<${AskNs} label=${t("folderNs")} onOk=${ns => save("folders", { ...(v.folders || {}), [x.path]: ns })} />`);
+    return a;
+  };
+  return html`<p class="help">${t("foldersHelp")} ${t("foldersAt", when(d.at))}</p>
+    ${!roots.length ? html`<p class="empty">${t("noRoots")}</p>` : html`
+    <div class="toolbar"><input type="search" placeholder=${t("filterFolders")} value=${q} onInput=${e => setQ(e.target.value)} />
+      <span class="muted">${t("shownOf", shown.length, hit.length)}</span>
+      ${roots.some(r => r.truncated) ? html`<span class="warn">${t("truncated")}</span>` : null}</div>
+    <div class="scroll folders"><table><tbody>${shown.map(x => html`<tr>
+      <td class="wrap"><span style=${`padding-left:${ql ? 0 : x.depth * 14}px`}><code>${ql || x.root ? x.path : x.path.split("/").pop()}</code></span>
+        ${x.r.wall ? html` <span class="chip">${t("wall")} ${x.r.wall}</span>` : null}</td>
+      <td class="num muted">${t("filesN", x.n)}</td><td>${actions(x)}</td></tr>`)}</tbody></table></div>`}`;
+}
+
+function Files({ name, report, counts, s, save }) {
   const [st, setSt] = useState(""), [q, setQ] = useState(""), [d, setD] = useState({ total: 0, files: [] }), [err, setErr] = useState(null);
   const load = (offset) => get(`ui/sources/${encodeURIComponent(name)}/files?` + new URLSearchParams({ status: st, q, offset, limit: 200 }))
     .then(r => setD(x => ({ total: r.total, files: offset ? [...x.files, ...r.files] : r.files })), e => setErr(e.message));
@@ -251,11 +313,13 @@ function Files({ name, report, counts }) {
     </div>
     ${err ? html`<p class="warn">${err}</p>` : null}
     <div class="scroll"><table>
-      <thead><tr><th>${t("colPath")}</th><th>${t("colShelf")}</th><th></th><th class="num">${t("colParts")}</th><th>${t("colRead")}</th></tr></thead>
+      <thead><tr><th>${t("colPath")}</th><th>${t("colShelf")}</th><th></th><th class="num">${t("colParts")}</th><th>${t("colRead")}</th><th></th></tr></thead>
       <tbody>${d.files.map(f => html`<tr title=${f.reason || ""}>
         <td class="wrap"><code>${f.path}</code></td><td>${f.namespace || ""}</td>
         <td><span class=${"chip st-" + f.status}>${t("st_" + f.status)}</span></td>
-        <td class="num">${f.parts}</td><td>${when(f.read_at)}</td></tr>`)}</tbody>
+        <td class="num">${f.parts}</td><td>${when(f.read_at)}</td>
+        <td>${s && (s.values.type === "shelf" || s.values.type === "shelves")
+          ? html`<${AskNs} label=${t("fileNs")} onOk=${ns => save("files", { ...(s.values.files || {}), ["/" + f.path]: ns })} />` : null}</td></tr>`)}</tbody>
     </table></div>
     ${d.files.length < d.total ? html`<p><button onClick=${() => load(d.files.length)}>${t("more")}</button></p>` : null}`;
 }
@@ -323,7 +387,7 @@ function KeyRow({ k, over, save }) {
 }
 
 function Source({ src, name, onSrc }) {
-  const [err, setErr] = useState(null), [nk, setNk] = useState(""), [nv, setNv] = useState("");
+  const [err, setErr] = useState(null), [nk, setNk] = useState(""), [nv, setNv] = useState(""), [pick, setPick] = useState(false);
   const s = src.sources.find(x => x.name === name);
   if (!s || !inScope(s.wall)) return html`<p class="empty">${t("notFound")}</p><p><a href="#/sources">${t("back")}</a></p>`;
   const over = src.overrides[name] || {};
@@ -361,7 +425,10 @@ function Source({ src, name, onSrc }) {
       <button>${t("add")}</button>
     </form>
     ${s.changed || !s.in_toml ? html`<p><button onClick=${reset}>${s.in_toml ? t("resetAll") : t("deleteSource")}</button></p>` : null}
-    <${Files} name=${name} report=${s.report} counts=${s.files} />`;
+    ${s.values.type !== "git" ? html`<h2>${t("pickFolder")}</h2>
+      <p><button onClick=${() => setPick(!pick)}>${pick ? t("hideFolders") : t("pickFolder")}</button></p>
+      ${pick ? html`<${FolderPicker} s=${s} save=${save} />` : null}` : null}
+    <${Files} name=${name} report=${s.report} counts=${s.files} s=${s} save=${save} />`;
 }
 
 function Footer({ ns }) {

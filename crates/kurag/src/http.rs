@@ -102,6 +102,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sources", get(sources_view).put(sources_base))
         .route("/sources/{name}", put(source_override).delete(source_reset))
         .route("/sources/{name}/files", get(source_files).put(source_files_report))
+        .route("/folders", get(folders_view).put(folders_report))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     #[allow(unused_mut)]
     let mut routes = Router::new().route("/health", get(health)).merge(api);
@@ -140,6 +141,19 @@ pub(crate) async fn source_reset(State(app): S, Path(name): Path<String>) -> Ans
     blocking(move || {
         app.sources.set_override(&name, &json!({})).map_err(unprocessable)?;
         Ok(Json(app.sources.view()?))
+    })
+    .await
+}
+
+/// The folders under the roots, as kurag-sync last listed them.
+pub(crate) async fn folders_view(State(app): S) -> Answer<Value> {
+    blocking(move || Ok(Json(app.sources.folders()?))).await
+}
+
+async fn folders_report(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        app.sources.set_folders(&body).map_err(unprocessable)?;
+        Ok(Json(json!({"ok": true})))
     })
     .await
 }

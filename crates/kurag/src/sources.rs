@@ -51,7 +51,8 @@ impl Sources {
              CREATE TABLE IF NOT EXISTS source_files (source TEXT NOT NULL, path TEXT NOT NULL, namespace TEXT,
                status TEXT NOT NULL, parts INTEGER NOT NULL DEFAULT 0, reason TEXT, read_at REAL, seen_at REAL NOT NULL,
                PRIMARY KEY (source, path));
-             CREATE TABLE IF NOT EXISTS source_reports (source TEXT PRIMARY KEY, at REAL NOT NULL, complete INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS source_reports (source TEXT PRIMARY KEY, at REAL NOT NULL, complete INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL, at REAL NOT NULL);",
         )?;
         Ok(Sources { db: Mutex::new(db) })
     }
@@ -70,10 +71,13 @@ impl Sources {
                 ));
             }
         }
-        if body.get("walls").is_some_and(|w| !w.is_array()) {
-            return Err("walls must be a list".into());
+        for k in ["walls", "roots"] {
+            if body.get(k).is_some_and(|w| !w.is_array()) {
+                return Err(format!("{k} must be a list"));
+            }
         }
-        let base = json!({"sources": list, "walls": body.get("walls").cloned().unwrap_or(json!([]))});
+        let base = json!({"sources": list, "walls": body.get("walls").cloned().unwrap_or(json!([])),
+            "roots": body.get("roots").cloned().unwrap_or(json!([]))});
         self.db
             .lock()
             .unwrap()
@@ -106,6 +110,18 @@ impl Sources {
         let db = self.db.lock().unwrap();
         let (base, _) = base(&db).map_err(|e| format!("database: {e}"))?;
         let in_base = base.as_ref().is_some_and(|b| find(b, name).is_some());
+        // folders and files only under the roots of the sources file (kurag-sync checks again)
+        let roots = roots_of(base.as_ref());
+        for (k, v) in keys {
+            let outside: Vec<String> = paths_of(k, v).into_iter().filter(|p| !under(p, &roots)).collect();
+            if !outside.is_empty() {
+                return Err(if roots.is_empty() {
+                    format!("{k}: the sources file names no roots, so no folder can be set here")
+                } else {
+                    format!("{k}: {} not under a root ({})", outside.join(", "), roots.join(", "))
+                });
+            }
+        }
         if !in_base && !keys.is_empty() {
             // a source added on the screen: kurag-sync must be able to read it
             match keys.get("type").and_then(Value::as_str) {
@@ -124,6 +140,40 @@ impl Sources {
         }
         .map_err(|e| format!("database: {e}"))?;
         Ok(())
+    }
+
+    /// The folders under the roots, as kurag-sync last listed them (`{"roots": [{"path", "wall", "dirs", ...}]}`).
+    pub fn set_folders(&self, body: &Value) -> Result<(), String> {
+        if !body.get("roots").is_some_and(Value::is_array) {
+            return Err("roots must be a list".into());
+        }
+        self.db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO folders (id, body, at) VALUES (1, ?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET body = excluded.body, at = excluded.at",
+                params![body.to_string(), now()],
+            )
+            .map_err(|e| format!("database: {e}"))?;
+        Ok(())
+    }
+
+    pub fn folders(&self) -> rusqlite::Result<Value> {
+        let db = self.db.lock().unwrap();
+        let row: Option<(String, f64)> = db
+            .query_row("SELECT body, at FROM folders WHERE id = 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        Ok(match row {
+            Some((body, at)) => {
+                let mut v: Value = serde_json::from_str(&body).unwrap_or(json!({"roots": []}));
+                v["at"] = json!(at);
+                v
+            }
+            None => json!({"roots": [], "at": null}),
+        })
     }
 
     /// kurag-sync's report of one source's files: `{"complete": true, "files": [{"path", "namespace", "status",
@@ -292,7 +342,8 @@ impl Sources {
             s["files"] = json!(counts.remove(&name).unwrap_or_default());
             s["report"] = reports.remove(&name).unwrap_or(Value::Null);
         }
-        Ok(json!({"base_at": base_at, "walls": walls, "sources": out, "overrides": overrides}))
+        let roots = base.as_ref().and_then(|b| b.get("roots")).cloned().unwrap_or(json!([]));
+        Ok(json!({"base_at": base_at, "walls": walls, "roots": roots, "sources": out, "overrides": overrides}))
     }
 }
 
@@ -306,6 +357,52 @@ fn base(db: &Connection) -> rusqlite::Result<(Option<Value>, Option<f64>)> {
         Some((body, at)) => (serde_json::from_str(&body).ok(), Some(at)),
         None => (None, None),
     })
+}
+
+fn roots_of(base: Option<&Value>) -> Vec<String> {
+    base.and_then(|b| b.get("roots"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| r.get("path").and_then(Value::as_str))
+                .map(|p| p.trim_end_matches('/').to_string())
+                .filter(|p| !p.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// As kurag-sync's roots.rs: absolute, no `.` or `..`, a root or under one.
+fn under(path: &str, roots: &[String]) -> bool {
+    let p = std::path::Path::new(path);
+    if !p.is_absolute()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir))
+    {
+        return false;
+    }
+    let p = path.trim_end_matches('/');
+    roots.iter().any(|r| p == r || p.starts_with(&format!("{r}/")))
+}
+
+/// The folders and files a source key names: `path`, the folders of `map`, the keys of `folders` and `files`.
+fn paths_of(key: &str, v: &Value) -> Vec<String> {
+    let strs = |v: &Value| -> Vec<String> {
+        match v {
+            Value::String(s) => vec![s.clone()],
+            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            _ => vec![],
+        }
+    };
+    match key {
+        "path" => strs(v),
+        "map" => v
+            .as_object()
+            .map(|m| m.values().flat_map(strs).collect())
+            .unwrap_or_default(),
+        "folders" | "files" => v.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default(),
+        _ => vec![],
+    }
 }
 
 fn find<'a>(base: &'a Value, name: &str) -> Option<&'a Value> {
@@ -392,7 +489,7 @@ mod tests {
     fn base_override_and_view() {
         let dir = std::env::temp_dir().join(format!("kurag-sources-{}", std::process::id()));
         let s = Sources::open(&dir).unwrap();
-        s.set_base(&json!({"walls": ["private"], "sources": [
+        s.set_base(&json!({"walls": ["private"], "roots": [{"path": "/w"}], "sources": [
             {"name": "docs", "type": "dir", "path": "/d", "cron": "0 3 * * *", "namespace": "it.docs"},
             {"name": "notes", "type": "dir", "path": "/n", "namespace": "private.notes"}]}))
             .unwrap();
@@ -401,6 +498,8 @@ mod tests {
         assert!(s.set_override("new", &json!({"path": "/x"})).is_err()); // no type
         assert!(s.set_override("docs", &json!({"name": "other"})).is_err());
         assert!(s.set_override("docs", &json!({"enabled": "no"})).is_err());
+        assert!(s.set_override("docs", &json!({"path": "/etc"})).is_err()); // not under a root
+        assert!(s.set_override("docs", &json!({"folders": {"/w/../etc": "x"}})).is_err());
         s.set_override("web", &json!({"type": "dir", "path": "/w"})).unwrap();
         let v = s.view().unwrap();
         let list = v["sources"].as_array().unwrap();

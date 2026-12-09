@@ -330,6 +330,7 @@ sequenceDiagram
   S->>K: PUT /sources (sources.toml + .local, as JSON)
   K-->>S: overrides {name: {key: value | null}}
   S->>S: lay them over the file, then run
+  S->>K: PUT /folders (run, shelves: the folders under the roots)
   S->>K: PUT /sources/<name>/files (after each source of a full run)
   U->>K: GET /ui/sources
   U->>K: PUT /ui/sources/<name> (keys) or DELETE (back to the file)
@@ -337,10 +338,13 @@ sequenceDiagram
 
 The server keeps its tables in `DATA_DIR/server.db` (a file, so it is never taken for a namespace folder):
 `sources_base` (the last sources kurag-sync sent, one row), `source_override` (one JSON object per source name),
-`source_files` (per source and file: namespace, status, parts, reason, last read, last seen) and `source_reports`
-(per source: when it last reported, and whether the report was complete).
-Only kurag-sync reads files, so the server cannot check a path or a folder; it checks names, keys, `enabled` and
-that a new source has a type kurag-sync reads. kurag-sync applies the changes before its own checks, so a change
+`source_files` (per source and file: namespace, status, parts, reason, last read, last seen), `source_reports`
+(per source: when it last reported, and whether the report was complete) and `folders` (the last folder list, one
+row).
+Only kurag-sync reads files, so the server cannot check that a folder exists; it checks names, keys, `enabled`,
+that a new source has a type kurag-sync reads, and that every folder or file a change names lies under a root of
+the file (the same rule kurag-sync applies again: absolute, no `.` or `..`, a root or below one). The roots are the
+boundary of what the screen can make kurag-sync read; the screen cannot change them. kurag-sync applies the changes before its own checks, so a change
 that kurag-sync refuses (a namespace across a wall, a bad schedule) fails there, as it would in the file.
 serde_json keeps key order (`preserve_order`) on both sides, because a `[source.map]` is read in its order.
 

@@ -23,6 +23,8 @@ Every route but `/health` (and the graph view under `/ui`, which has its own log
 | `DELETE /sources/<name>` | drop the screen's changes to one source (back to the file) |
 | `PUT /sources/<name>/files` | kurag-sync reports what each file of a source gave in a run |
 | `GET /sources/<name>/files` | a source's files as last reported, failed and empty first |
+| `PUT /folders` | kurag-sync sends the folders under the roots of its sources file |
+| `GET /folders` | those folders, for the screen to offer |
 
 ## Namespaces and ids
 
@@ -208,7 +210,13 @@ screen: each source's merged `values`, and per key its value, the file's value a
 
 `PUT /sources/<name>` replaces the changes to one source with an object of keys (`{}` is the same as `DELETE`).
 `name` cannot be set; `enabled` is true, false or null; a source that is not in the file needs a `type`
-(`git`, `dir`, `shelf`, `shelves`). Answers as `GET /sources`.
+(`git`, `dir`, `shelf`, `shelves`); `path`, the folders of `map` and the keys of `folders` and `files` must be
+absolute, without `.` or `..`, and under a root of the file (`roots` in `PUT /sources`: `[{"path", "wall"}]`).
+Answers as `GET /sources`, which also gives `roots`.
+
+`PUT /folders` (kurag-sync, on `run` and `shelves`): `{"roots": [{"path": "/srv/docs", "wall": null, "dirs":
+[["", 0], ["books", 3], ["books/algebra", 12]], "truncated": false, "error": null}]}`, each folder as `[path
+relative to the root, files directly in it]`. `GET /folders` gives the last one, with `at`.
 
 `PUT /sources/<name>/files` (kurag-sync, after each source of a full run, not with `--namespace` or `--dry-run`):
 `{"complete": true, "files": [{"path": "a.pdf", "namespace": "it.docs", "status": "empty", "parts": 0, "reason":
@@ -242,5 +250,6 @@ With `UI_PASSWORD` set, `/ui` serves a read-only browser view (Basic login with 
 pages are addressed as `/ui#/<page>/<id>` (for example `/ui#/graph/<ns>`). The graph page shows search, hub
 sections, sections linked to one and the text of a section. Its JSON routes (`/ui/namespaces`, `/ui/search/<ns>`,
 `/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`) are for that page and may change between versions. The
-sources page uses `/ui/sources`, `/ui/sources/<name>` and `/ui/sources/<name>/files`, which are `GET /sources`, `PUT`
-and `DELETE /sources/<name>` and `GET /sources/<name>/files` behind the page's login.
+sources page uses `/ui/sources`, `/ui/sources/<name>`, `/ui/sources/<name>/files` and `/ui/folders`, which are `GET
+/sources`, `PUT` and `DELETE /sources/<name>`, `GET /sources/<name>/files` and `GET /folders` behind the page's
+login.

@@ -103,10 +103,22 @@ no text (mostly scans, which need OCR), failed, or skipped (in no namespace fold
 source and the files, failed and empty first. The header's scope hides the sources and namespaces behind a wall
 (`walls`) unless that wall is picked. This hides only: one login sees every scope.
 
+**Folders.** The screen can point a source only at folders under the roots of the sources file (`roots`, below):
+`path`, the folders of `map`, and the keys of `folders` and `files` are refused outside them, by the server (at
+once) and by kurag-sync (which keeps the file's value and logs why). Without `roots` no folder can be set on the
+screen. On `run` and `shelves` (not `status`) kurag-sync lists the folders under every root, with the number of
+files directly in each, and sends them (`PUT /folders`); folders starting with `.`, `@` or `#` (git, Synology's
+`@eaDir`, `#recycle`) are left out, and the list stops at 8 levels and 20,000 folders. Listing walks the folders
+on every run, so keep roots to the folders sources read: a NAS share of 3,184 folders took 8 s, one of 23,569
+folders 222 s (a single measurement each, over NFS). The page's "Choose a folder" offers, per source type: use as
+`path` (dir, shelves), add to `path` (dir), map to a namespace (shelf: `map`), the namespace of this folder (shelf,
+shelves: `folders`); a file in the files list can get its own namespace (shelf, shelves: `files`).
+
 ### The sources file
 
 ```toml
 walls = ["private"]                 # top level, before any table (see .rag.toml)
+roots = ["/srv/docs", {path = "/srv/private", wall = "private"}]   # folders the screen may choose (above)
 
 [rag]
 url = "http://localhost:9650"
@@ -171,7 +183,8 @@ files.
 
 Read after the sources file, for what should not be in version control (private folders, other servers): a source
 with the same name replaces the shared one, new names are added after the shared ones; `[rag]`, `[text]`,
-`[extract]` and `[kinds]` keys replace the shared ones; `walls` replaces the list.
+`[extract]` and `[kinds]` keys replace the shared ones; `walls` replaces the list; `roots` are added to the shared
+ones.
 
 ### Leaving a note out
 
@@ -188,7 +201,18 @@ path = "Galois*.pdf"                # fnmatch, relative to this folder
 namespace = "math.galois"
 ```
 
-The nearest setting above a file wins; in one folder a `.rag.toml` wins over `[source.map]`. Only `namespace` (or
+The same can be set in the source itself, without writing into the folders (this is what the screen does):
+
+```toml
+[source.folders]                    # folder -> namespace, like a .rag.toml's namespace there
+"/srv/docs/books/algebra" = "math.algebra"
+[source.files]                      # one file -> namespace (exact path), before anything else
+"/srv/docs/books/algebra/Galois.pdf" = "math.galois"
+```
+
+A source's `files` comes first; then the nearest setting above a file wins; in one folder the source's `folders`
+wins over a `.rag.toml`, and a `.rag.toml` over `[source.map]`. An entry of `folders` or `files` with a bad name or
+on the other side of a wall is left out with an error. Only `namespace` (or
 `shelf`) and `[[file]]` may be set. A `.rag.toml` that cannot be read, or that names a namespace on the other side of
 a wall (a source mapped under `private.*` may only send to `private.*`, and other sources never there), stops the files
 below it with an error rather than guessing. `kurag-sync shelves` shows the result per folder.
