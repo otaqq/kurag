@@ -119,6 +119,11 @@ impl Job<'_> {
         }
     }
 
+    /// The total, once known (sent at once).
+    pub fn set_total(&mut self, total: usize) {
+        self.patch(&json!({"total": total}));
+    }
+
     /// The end: state done, failed or stopped, with the last counts and a message.
     pub fn end(&mut self, state: &str, mut body: Value) {
         body["state"] = json!(state);

@@ -896,6 +896,11 @@ pub fn run(
         {
             continue;
         }
+        // reported from the start, so a source that fails before reading (git, a missing folder) shows too
+        let mut job = jobs.start(
+            "sync",
+            json!({"source": name, "namespace": s(src, "namespace").or(a.under), "unit": "files"}),
+        );
         let include = strings(src, "include", &["**/*.md"]);
         let exclude = strings(src, "exclude", &[]);
         let (mut files, ns_of): (BTreeMap<String, PathBuf>, NamespaceOf) = match typ {
@@ -908,10 +913,17 @@ pub fn run(
                 let Some(ns) = s(src, "namespace").map(String::from) else {
                     errors += 1;
                     log(&format!("{name}: no namespace, skipped"));
+                    job.end("failed", json!({"message": "no namespace"}));
                     continue;
                 };
                 let roots: Vec<PathBuf> = if typ == "git" {
-                    vec![fetch_git(src, env, paths)?]
+                    match fetch_git(src, env, paths) {
+                        Ok(p) => vec![p],
+                        Err(e) => {
+                            job.end("failed", json!({"message": e}));
+                            return Err(e);
+                        }
+                    }
                 } else {
                     let roots: Vec<PathBuf> = strings(src, "path", &[]).iter().map(PathBuf::from).collect();
                     let names: Vec<String> = roots
@@ -931,6 +943,7 @@ pub fn run(
                             None => format!("two paths end in the same folder name ({})", names.join(", ")),
                         };
                         log(&format!("{name}: {msg}"));
+                        job.end("failed", json!({"message": msg}));
                         continue;
                     }
                     roots
@@ -978,10 +991,7 @@ pub fn run(
                 .collect();
             files = one_format(files, &prefer);
         }
-        let mut job = jobs.start(
-            "sync",
-            json!({"source": name, "namespace": s(src, "namespace").or(a.under), "unit": "files", "total": files.len()}),
-        );
+        job.set_total(files.len());
         let changed_before = changed;
         let mut reached = 0usize;
         let prefix = format!("{name}:");
