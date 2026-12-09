@@ -376,6 +376,8 @@ pub enum Bases {
     Fixed(Vec<String>),
     /// the file, and the last list read from it (kept when the file cannot be read: being replaced)
     File(PathBuf, Vec<String>),
+    /// the endpoints of the machines leased from tasukeai that are still held (lease.rs)
+    Leased(crate::lease::Held),
 }
 
 /// The bases in the file: one per line, "URL N" counts it N times; blank lines and # comments left out.
@@ -406,6 +408,7 @@ impl Bases {
                 }
                 last.clone()
             }
+            Bases::Leased(held) => held.lock().unwrap().iter().map(|(_, _, e)| e.clone()).collect(),
         }
     }
 }

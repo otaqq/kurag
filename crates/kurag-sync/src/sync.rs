@@ -1331,6 +1331,16 @@ pub fn due(src_cfg: &Sources, paths: &Paths, now_s: f64) -> Vec<String> {
     names
 }
 
+/// Whether a job with its own schedule (cron / every / at in table t, e.g. `[extract]`) is due; its last run is
+/// kept in runs.json under `name` (mark_runs).
+pub fn table_due(t: &Table, name: &str, paths: &Paths, now_s: f64) -> bool {
+    let last = load_json(&paths.runs_file())
+        .get(name)
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    is_due(&schedule_of(t, None), last, now_s)
+}
+
 /// Per source, when it last ran and when it is due next (checked hour by hour, up to 400 days ahead; null: no
 /// schedule, or turned off): `{name: {"last", "next"}}`, for the screen.
 pub fn schedule(src_cfg: &Sources, paths: &Paths, now_s: f64) -> Value {

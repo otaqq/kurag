@@ -407,6 +407,30 @@ the process stops is cut off like any run (state is saved every batch, the rest 
 taken once; a request that fails is not retried by the queue (the schedule, or a new request, runs it again).
 Webhook signatures are checked with HMAC-SHA256 written over sha2 (RFC 4231 test vector in the tests).
 
+### Leased machines for extraction
+
+```mermaid
+sequenceDiagram
+  participant X as kurag-sync extract
+  participant T as tasukeai
+  participant M as leased machine (model server)
+  X->>T: POST /spread?job=extract&count=N
+  T-->>X: leases (machine, endpoint), why the others were not used
+  loop every batch
+    X->>M: chat completions (one chunk each, parallel per base)
+  end
+  loop every renew_seconds (thread)
+    X->>T: POST /leases/<id>/renew
+    T-->>X: 409: taken back -> no new chunk there
+  end
+  X->>T: DELETE /leases/<id> (at the end, also on errors)
+```
+
+The leased endpoints are one more kind of API base list (`Bases::Leased`), read before every batch like the bases
+file, so the extraction loop is the same for fixed bases, a file and leases. Only endpoint leases are built: the
+work runs where kurag-sync runs and sends requests to the leased machines' model servers. Commands that have to run
+on the machine (OCR, speech to text) would need a worker there; they are not built.
+
 ## Layout
 
 Same layout as other Rust services by the same author:

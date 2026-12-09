@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "blocking"] }  # the system CA bundle: servers with a private CA (a scheduler, git) are trusted as the system trusts them
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }  # the answer schema's key order steers the model; cached mtimes must read back exactly
 toml = { version = "0.8", features = ["preserve_order"] }  # [source.map] is read in its order

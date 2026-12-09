@@ -25,6 +25,7 @@ mod entities;
 mod extract;
 mod html;
 mod jobs;
+mod lease;
 mod pystr;
 mod read;
 mod roots;
@@ -339,15 +340,21 @@ fn sync_command(cmd: &str, a: Args) -> i32 {
 /// the next one comes a minute later. Runs wait for each other through the same lock as `run`.
 fn work_command(a: Args) -> i32 {
     log("work: every minute, run what is due and what the server was asked to run");
+    // the extraction on its schedule ([extract] cron / every / at), one at a time, beside the syncs: it may take
+    // its whole `minutes`
+    let mut extracting: Option<std::thread::JoinHandle<i32>> = None;
     loop {
-        if let Err(e) = work_once(&a) {
+        if let Err(e) = work_once(&a, &mut extracting) {
             log(&format!("work: {e}"));
         }
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
 }
 
-fn work_once(a: &Args) -> Result<(), String> {
+/// The key of the extraction's last run in runs.json
+const EXTRACT_RUN: &str = "@extract";
+
+fn work_once(a: &Args, extracting: &mut Option<std::thread::JoinHandle<i32>>) -> Result<(), String> {
     let config_path = a.config.clone().unwrap_or_else(|| PathBuf::from("sources.toml"));
     let mut cfg = config::load(&config_path)?;
     let env_file = a.env_file.clone().unwrap_or_else(|| config_path.with_file_name(".env"));
@@ -370,6 +377,23 @@ fn work_once(a: &Args) -> Result<(), String> {
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
     let due = sync::due(&sources, &paths, now);
+    if extracting.as_ref().is_some_and(|t| t.is_finished()) {
+        let code = extracting.take().map(|t| t.join().unwrap_or(2)).unwrap_or(0);
+        log(&format!("work: extraction ended ({code})"));
+    }
+    let extract_sched =
+        config::table(&sources.cfg, "extract").filter(|t| ["cron", "every"].iter().any(|k| t.contains_key(*k)));
+    if extracting.is_none()
+        && let Some(t) = extract_sched
+        && sync::table_due(t, EXTRACT_RUN, &paths, now)
+    {
+        // marked at the start, as runs are: a cron hour is taken once, also when the extraction fails
+        sync::mark_runs(&paths, &[EXTRACT_RUN.to_string()], now);
+        let mut r = a.clone();
+        r.by = Some("schedule".into());
+        log("work: extraction due");
+        *extracting = Some(std::thread::spawn(move || extract_command(r)));
+    }
     let requests = rag.take_work().map_err(fail)?;
     let machine = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let report = |at: f64| {
@@ -414,24 +438,42 @@ fn default_data() -> PathBuf {
 }
 
 fn extract_command(a: Args) -> i32 {
-    let config_path = a.config.clone().unwrap_or_else(|| PathBuf::from("sources.toml"));
-    let cfg = match config::load(&config_path) {
-        Ok(c) => c,
+    match run_extract(&a) {
+        Ok(code) => code,
         Err(e) => {
             log(&format!("error: {e}"));
-            return 2;
+            2
         }
-    };
+    }
+}
+
+/// Knowledge-graph extraction of one namespace (--namespace) or of `[extract] namespaces` in their order, within
+/// --minutes (or `[extract] minutes`) for all of them. Model servers: --api-base / --api-bases-file, else machines
+/// leased from tasukeai (`[extract.lease]`, lease.rs: no free machine, nothing to do), else `[extract] api_base`.
+fn run_extract(a: &Args) -> Result<i32, String> {
+    let config_path = a.config.clone().unwrap_or_else(|| PathBuf::from("sources.toml"));
+    let cfg = config::load(&config_path)?;
     let env_file = a.env_file.clone().unwrap_or_else(|| config_path.with_file_name(".env"));
     let mut env = config::load_env(&env_file);
     env.extend(std::env::vars());
     let x = config::table(&cfg, "extract");
     let rag_cfg = config::table(&cfg, "rag");
-    let Some(namespace) = a.namespace.clone() else {
-        log("error: extract needs --namespace");
-        return 2;
+    let namespaces: Vec<String> = match &a.namespace {
+        Some(ns) => vec![ns.clone()],
+        None => x
+            .and_then(|t| t.get("namespaces"))
+            .and_then(toml::Value::as_array)
+            .map(|v| v.iter().filter_map(|n| n.as_str().map(String::from)).collect())
+            .unwrap_or_default(),
     };
-    let model = a.model.clone().or_else(|| config::string(x, "model"));
+    if namespaces.is_empty() {
+        return Err("extract needs --namespace (or namespaces in [extract])".into());
+    }
+    let model = a
+        .model
+        .clone()
+        .or_else(|| config::string(x, "model"))
+        .ok_or("extract needs --model (or model in [extract])")?;
     let key_env = a
         .api_key_env
         .clone()
@@ -443,75 +485,81 @@ fn extract_command(a: Args) -> i32 {
         .clone()
         .or_else(|| config::string(x, "json_mode"))
         .unwrap_or_else(|| "schema".into());
-    let Some(mode) = JsonMode::parse(&mode_name) else {
-        log("error: json_mode is one of schema, object, none");
-        return 2;
+    let mode = JsonMode::parse(&mode_name).ok_or("json_mode is one of schema, object, none")?;
+    let from_cfg: Vec<String> = match x.and_then(|t| t.get("api_base")) {
+        Some(toml::Value::String(s)) => vec![s.clone()],
+        Some(toml::Value::Array(v)) => v.iter().filter_map(|b| b.as_str().map(str::to_string)).collect(),
+        _ => Vec::new(),
     };
-    let Some(model) = model else {
-        log("error: extract needs --model (or model in [extract])");
-        return 2;
-    };
+    let lease_cfg = x.and_then(|t| t.get("lease")).and_then(toml::Value::as_table);
+    // held until the end: dropping it gives the machines back
+    let mut leases = None;
     let mut bases = if let Some(file) = a.api_bases_file.clone() {
-        match extract::read_api_bases(&file) {
-            Ok(first) => Bases::File(file, first),
-            Err(e) => {
-                log(&format!("error: {e}"));
-                return 2;
+        let first = extract::read_api_bases(&file)?;
+        Bases::File(file, first)
+    } else if !a.api_base.is_empty() {
+        Bases::Fixed(a.api_base.clone())
+    } else if let Some(t) = lease_cfg {
+        match lease::spread(lease::LeaseCfg::from(t, &env)?)? {
+            None => return Ok(0),
+            Some(l) => {
+                let held = l.held.clone();
+                leases = Some(l);
+                Bases::Leased(held)
             }
         }
+    } else if !from_cfg.is_empty() {
+        Bases::Fixed(from_cfg)
     } else {
-        let from_cfg: Vec<String> = match x.and_then(|t| t.get("api_base")) {
-            Some(toml::Value::String(s)) => vec![s.clone()],
-            Some(toml::Value::Array(v)) => v.iter().filter_map(|b| b.as_str().map(str::to_string)).collect(),
-            _ => Vec::new(),
-        };
-        let list = if a.api_base.is_empty() {
-            from_cfg
-        } else {
-            a.api_base.clone()
-        };
-        if list.is_empty() {
-            log("error: extract needs --api-base and --model (or api_base / model in [extract])");
-            return 2;
-        }
-        Bases::Fixed(list)
+        return Err("extract needs --api-base, [extract.lease] or api_base in [extract]".into());
     };
-    let Some(url) = config::string(rag_cfg, "url") else {
-        log(&format!("error: {}: [rag] url is missing", config_path.display()));
-        return 2;
-    };
+    let url = config::string(rag_cfg, "url").ok_or(format!("{}: [rag] url is missing", config_path.display()))?;
     let rag_key_env = config::string(rag_cfg, "api_key_env").unwrap_or_else(|| "RAG_API_KEY".into());
-    let rag = Rag::new(&url, env.get(&rag_key_env).map_or("", String::as_str));
+    let rag_key = env.get(&rag_key_env).cloned().unwrap_or_default();
+    let rag = Rag::new(&url, &rag_key);
     let int = |k: &str| {
         x.and_then(|t| t.get(k))
             .and_then(|v| v.as_integer().map(|i| i as f64).or_else(|| v.as_float()))
     };
-    let settings = Settings {
-        namespace,
-        parallel: a
-            .parallel
-            .or_else(|| int("parallel").map(|p| p as usize))
-            .unwrap_or(1)
-            .max(1),
-        minutes: a.minutes.or_else(|| int("minutes")),
-        limit: a.limit,
-        dry_run: a.dry_run,
-        retries: extract::RETRIES.to_vec(),
-        reporter: Some(jobs::Reporter::new(
-            &url,
-            env.get(&rag_key_env).map_or("", String::as_str),
-            &by(&a),
-            !a.dry_run,
-        )),
-    };
+    let parallel = a
+        .parallel
+        .or_else(|| int("parallel").map(|p| p as usize))
+        .unwrap_or(1)
+        .max(1);
+    let deadline = a
+        .minutes
+        .or_else(|| int("minutes"))
+        .map(|m| std::time::Instant::now() + std::time::Duration::from_secs_f64(m * 60.0));
     let make = |base: &str| -> Arc<dyn Model> { Arc::new(Llm::new(base, &model, &key, mode)) };
-    match extract::run(&rag, &mut bases, &make, &settings) {
-        Ok(code) => code,
-        Err(e) => {
-            log(&format!("error: {e}"));
-            1
+    let mut code = 0;
+    for ns in &namespaces {
+        let left = deadline.map(|d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64() / 60.0);
+        if left.is_some_and(|l| l < 1.0) {
+            break;
+        }
+        if leases
+            .as_ref()
+            .is_some_and(|l: &lease::Leases| l.endpoints().is_empty())
+        {
+            log("every leased machine was taken back: the rest goes on next run");
+            break;
+        }
+        let settings = Settings {
+            namespace: ns.clone(),
+            parallel,
+            minutes: left,
+            limit: a.limit,
+            dry_run: a.dry_run,
+            retries: extract::RETRIES.to_vec(),
+            reporter: Some(jobs::Reporter::new(&url, &rag_key, &by(a), !a.dry_run)),
+        };
+        match extract::run(&rag, &mut bases, &make, &settings)? {
+            0 => {}
+            c => code = c,
         }
     }
+    drop(leases);
+    Ok(code)
 }
 
 #[cfg(test)]

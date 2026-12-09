@@ -253,7 +253,16 @@ api_base = ["http://gpu1:11434/v1", "http://gpu2:11434/v1"]   # one per machine;
 api_key_env = "LLM_API_KEY"         # if the API needs a key
 json_mode = "schema"                # schema (default), object, or none
 parallel = 1                        # requests at a time per API base
-minutes = 50                        # stop after this long; the rest goes on next time
+minutes = 50                        # stop after this long (all namespaces together); the rest goes on next time
+namespaces = ["it.docs", "academic.ml"]   # extract --namespace absent: these, in this order
+cron = "0 0-2,4-23 * * *"           # kurag-sync work runs it on this schedule (cron / every / at, as sources)
+
+[extract.lease]                     # machines leased from a tasukeai scheduler instead of api_base
+url = "https://tasukeai.example"
+job = "extract"                     # the job whose slots to take (its endpoint = the machine's model server)
+count = 4                           # at most this many slots
+renew_seconds = 180                 # renew every lease this often; a lease tasukeai takes back is dropped
+key_env = "TASUKEAI_API_KEY"        # if tasukeai needs a key
 ```
 
 Options on the command line win. `--api-bases-file` reads the bases from a file before every batch ("URL" or "URL 2"
@@ -261,6 +270,16 @@ per line, `#` comments), so a caller can take machines out of a running extracti
 cut at 6,000 characters; an answer may hold at most 15 entities and 20 relations; a request waits up to 300 s and is
 retried after 15 and 60 s. A chunk counts as done once its result is on the server, so a stopped run goes on where it
 left off.
+
+Model servers, in this order: `--api-base` or `--api-bases-file`; else `[extract.lease]`: `POST /spread` takes up to
+`count` free slots (none free: nothing to do, exit 0; the reasons of the machines not used are logged), each lease's
+`endpoint` is a base, a thread renews the leases every `renew_seconds` and drops a machine tasukeai takes back (its
+owner came back, it got hot, a hold: no new chunk goes there, the running one finishes), and the leases are given
+back at the end, also on errors; when every machine is taken back the extraction stops; else `api_base`. Without
+`--namespace` the extraction goes through `namespaces` in order within `minutes`. With `cron` or `every` in
+`[extract]`, `kurag-sync work` runs the extraction on that schedule beside the syncs (one at a time, started by
+`schedule`; its last start is `@extract` in `state/runs.json`). HTTPS servers are trusted as the system trusts them
+(its CA bundle), so a private CA works once the system has it.
 
 ### State and caches (`--data`)
 
