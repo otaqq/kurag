@@ -310,11 +310,10 @@ an import map points `preact` and `htm` at `ui/vendor/`). The frame is the same 
   behind another wall are hidden (one login sees every scope: this keeps them apart on the screen only);
 - one line under the header of each page saying what the page is for.
 
-Menu: Home, Search, Graph (Find); Sources, Namespaces (Knowledge); Jobs, Settings (Run). Home shows the number of
-namespaces and chunks, Namespaces lists them with a link to their graph, Graph is the graph view (search.md, "Graph
-view and section labels"), Sources lists the sources and edits one (below). Search, Jobs and Settings are planned
-and say so. The footer shows no jobs yet: the server
-has no jobs API, and an empty field is not shown.
+Menu: Home, Search, Graph (Find); Sources, Namespaces (Knowledge); Jobs, Settings (Run). Home is the dashboard
+(below), Jobs the same job tables with more ended jobs, Namespaces lists them with a link to their graph, Graph is the graph view (search.md, "Graph
+view and section labels"), Sources lists the sources and edits one (below). Search and Settings are planned and say so. The footer shows the jobs running (and the silent ones) and the
+namespaces and chunks.
 
 The graph page keeps its own DOM: `ui/graph.mjs` exports `mount(el, { namespace, t, choose })`, which builds the
 page inside `el` and draws with Cytoscape.js; the frame mounts it, tells it when the address names another namespace
@@ -357,6 +356,34 @@ an object value as a `[source.<key>]` table, deeper objects as inline tables.
 
 The editor shows text values as text, true/false as a box, and the rest as JSON. Saving the file's own value, or
 "Back to TOML", drops that key from the changes, so the changes stay the smallest set.
+
+### Jobs and the dashboard
+
+```mermaid
+sequenceDiagram
+  participant S as kurag-sync (run, extract)
+  participant K as kurag (server.db: jobs)
+  participant U as browser (home, jobs)
+  S->>K: POST /jobs (kind, source, namespace, by, machine, unit, total)
+  loop at most every 10 s
+    S->>K: PATCH /jobs/<id> (done, failed)
+  end
+  S->>K: PATCH /jobs/<id> (state done / stopped / failed, message)
+  U->>K: GET /ui/jobs every 5 s, GET /ui/freshness
+```
+
+A job is one source of a `kurag-sync run` (unit: files, total: the files after include, exclude and prefer) or one
+extraction (unit: chunks, total: the chunks not extracted yet, or the limit). The client sends progress at most
+every 10 seconds and never stops its work over a report the server does not take; a job dropped without an end
+(the run stopped on an error) is reported as failed. The server keeps the last 10 (time, done) pairs of a job and
+gives its rate as the slope between the first and the last, and the expected end as now plus what is left over
+that rate. A running job that has not reported for 15 minutes is marked silent. Who started a job comes from the
+client (`--by`): `cli` by default, the scheduler's name when a scheduler starts it.
+
+The dashboard (home) shows the counts, the running jobs (progress bar, rate, expected end, the machine and the API
+bases in use), the 10 newest ended jobs, and how fresh each namespace is (from the file reports: last checked, last
+read, the oldest and newest file by modification time, files with no text or failed). Scope hides jobs whose
+namespace or source is behind another wall.
 
 ## Layout
 

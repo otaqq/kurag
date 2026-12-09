@@ -60,6 +60,8 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             )
             .route("/ui/sources/{name}/files", get(crate::http::source_files))
             .route("/ui/folders", get(crate::http::folders_view))
+            .route("/ui/jobs", get(crate::http::jobs_list))
+            .route("/ui/freshness", get(crate::http::freshness))
             .route_layer(middleware::from_fn_with_state(app, login)),
     )
 }

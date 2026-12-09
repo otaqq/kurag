@@ -54,6 +54,13 @@ impl Sources {
              CREATE TABLE IF NOT EXISTS source_reports (source TEXT PRIMARY KEY, at REAL NOT NULL, complete INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL, at REAL NOT NULL);",
         )?;
+        // added after the first release of the table: the file's modification time, for how fresh a namespace is
+        let has_mtime: bool = db
+            .prepare("SELECT 1 FROM pragma_table_info('source_files') WHERE name = 'mtime'")?
+            .exists([])?;
+        if !has_mtime {
+            db.execute_batch("ALTER TABLE source_files ADD COLUMN mtime REAL")?;
+        }
         Ok(Sources { db: Mutex::new(db) })
     }
 
@@ -194,10 +201,10 @@ impl Sources {
         {
             let mut put = tx
                 .prepare(
-                    "INSERT INTO source_files (source, path, namespace, status, parts, reason, read_at, seen_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                    "INSERT INTO source_files (source, path, namespace, status, parts, reason, read_at, seen_at, mtime)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                      ON CONFLICT(source, path) DO UPDATE SET namespace = excluded.namespace, status = excluded.status,
-                       parts = excluded.parts, reason = excluded.reason,
+                       parts = excluded.parts, reason = excluded.reason, mtime = COALESCE(excluded.mtime, source_files.mtime),
                        read_at = COALESCE(excluded.read_at, source_files.read_at), seen_at = excluded.seen_at",
                 )
                 .map_err(|e| format!("database: {e}"))?;
@@ -216,7 +223,8 @@ impl Sources {
                     f.get("parts").and_then(Value::as_i64).unwrap_or(0),
                     f.get("reason").and_then(Value::as_str),
                     opened.then_some(t),
-                    t
+                    t,
+                    f.get("mtime").and_then(Value::as_f64)
                 ])
                 .map_err(|e| format!("database: {e}"))?;
             }
@@ -274,6 +282,28 @@ impl Sources {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"total": total, "files": rows}))
+    }
+
+    /// How fresh each namespace is, from the file reports: files, when kurag-sync last saw and last read one, and
+    /// the oldest and newest modification time of its files.
+    pub fn freshness(&self) -> rusqlite::Result<Value> {
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare(
+            "SELECT namespace, count(*), max(seen_at), max(read_at), min(mtime), max(mtime),
+               sum(status = 'empty'), sum(status = 'failed')
+             FROM source_files WHERE namespace IS NOT NULL AND namespace != '' GROUP BY namespace ORDER BY namespace",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(
+                    json!({"namespace": r.get::<_, String>(0)?, "files": r.get::<_, i64>(1)?,
+                    "seen_at": r.get::<_, Option<f64>>(2)?, "read_at": r.get::<_, Option<f64>>(3)?,
+                    "oldest": r.get::<_, Option<f64>>(4)?, "newest": r.get::<_, Option<f64>>(5)?,
+                    "empty": r.get::<_, i64>(6)?, "failed": r.get::<_, i64>(7)?}),
+                )
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"namespaces": rows}))
     }
 
     /// The base, the overrides, and every source with each key's value and where it comes from.
@@ -530,7 +560,7 @@ mod tests {
         s.set_files(
             "docs",
             &json!({"complete": true, "files": [
-            {"path": "a.md", "namespace": "it.docs", "status": "ok", "parts": 2},
+            {"path": "a.md", "namespace": "it.docs", "status": "ok", "parts": 2, "mtime": 1000.0},
             {"path": "b.pdf", "namespace": "it.docs", "status": "empty"}]}),
         )
         .unwrap();
@@ -547,6 +577,13 @@ mod tests {
         let v = s.view().unwrap();
         assert_eq!(v["sources"][0]["files"], json!({"empty": 1, "ok": 1}));
         assert_eq!(v["sources"][0]["report"]["complete"], true);
+        let f = s.freshness().unwrap();
+        assert_eq!(f["namespaces"][0]["files"], 2);
+        assert_eq!(f["namespaces"][0]["newest"], 1000.0);
+        assert_eq!(f["namespaces"][0]["empty"], 1);
+        // opening an existing database adds the column only once
+        drop(s);
+        Sources::open(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

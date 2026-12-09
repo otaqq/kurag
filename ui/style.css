@@ -87,6 +87,12 @@ td button { font-size: 12px; }
 form.inline { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 form.inline input { font: inherit; font-size: 12px; padding: 2px 6px; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
 .folders { max-height: 60vh; overflow-y: auto; }
+.small { font-size: 12px; }
+.grow { flex: 1; }
+.bar { height: 6px; border-radius: 3px; background: var(--node); overflow: hidden; min-width: 120px; }
+.bar-fill { height: 100%; background: var(--accent); }
+td.prog { min-width: 160px; }
+tr.silent td { color: var(--warn); }
 .folders td { padding: 2px 8px; }
 .chip.st-ok { color: var(--ok); } .chip.st-empty { color: var(--warn); } .chip.st-failed { color: var(--bad); }
 pre.toml { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow-x: auto; font: 12px/1.5 ui-monospace, monospace; }

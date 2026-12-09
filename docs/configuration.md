@@ -63,7 +63,7 @@ about 20 s to become active).
 ## Sync client (`kurag-sync`)
 
 ```
-kurag-sync [--config sources.toml] [--data DIR] [--env-file FILE] COMMAND
+kurag-sync [--config sources.toml] [--data DIR] [--env-file FILE] [--by NAME] COMMAND
   run [--source NAME] [--kind KIND] [--namespace NS] [--due] [--dry-run]
   status
   shelves [--source NAME] [--files]
@@ -75,6 +75,9 @@ kurag-sync [--config sources.toml] [--data DIR] [--env-file FILE] COMMAND
 - `--config`: the sources file (default `./sources.toml`); `<name>.local.toml` next to it is read too.
 - `--data`: state and caches (default `$XDG_STATE_HOME/kurag-sync` or `~/.local/state/kurag-sync`).
 - `--env-file`: `KEY=value` lines for secrets (default `.env` next to the config); the environment wins.
+- `--by NAME` (or `KURAG_SYNC_BY`; default `cli`): who started the run, shown on the dashboard. `run` and `extract`
+  report their jobs to the server (`POST /jobs`): one per source of a run (files), one per extraction (chunks), with
+  the machine's host name and, for an extraction, the API bases in use. Dry runs report nothing.
 - `run --namespace NS`: only files going to `NS` or below it; what is gone is then deleted only there.
 - `run --due`: only sources whose schedule has come (below); meant to run once an hour (systemd timer, cron).
 - `status`: parts and chunks in the state, chunks per namespace on the server. `shelves`: which namespace each

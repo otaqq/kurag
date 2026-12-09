@@ -794,16 +794,17 @@ fn text_settings(label: &str, words: &Words) -> String {
 }
 
 /// One file in a source's report: ok with its parts, or empty when it gave no text (a scanned PDF, an empty file).
-fn file_report(rel: &str, ns: &str, parts: usize, opened: bool) -> Value {
+fn file_report(rel: &str, ns: &str, parts: usize, opened: bool, mtime: f64) -> Value {
     if parts == 0 {
         let reason = if rel.to_lowercase().ends_with(".pdf") {
             "no text layer (a scan: needs OCR)"
         } else {
             "no text"
         };
-        json!({"path": rel, "namespace": ns, "status": "empty", "parts": 0, "opened": opened, "reason": reason})
+        json!({"path": rel, "namespace": ns, "status": "empty", "parts": 0, "opened": opened, "reason": reason,
+            "mtime": mtime})
     } else {
-        json!({"path": rel, "namespace": ns, "status": "ok", "parts": parts, "opened": opened})
+        json!({"path": rel, "namespace": ns, "status": "ok", "parts": parts, "opened": opened, "mtime": mtime})
     }
 }
 
@@ -845,6 +846,7 @@ pub fn run(
     paths: &Paths,
     rag: &Rag,
     a: &RunArgs,
+    jobs: &crate::jobs::Reporter,
 ) -> Result<i32, String> {
     let mut state = load_json(&paths.state_file());
     let mut file_stamps = load_json(&paths.files_file());
@@ -954,6 +956,12 @@ pub fn run(
                 .collect();
             files = one_format(files, &prefer);
         }
+        let mut job = jobs.start(
+            "sync",
+            json!({"source": name, "namespace": s(src, "namespace").or(a.under), "unit": "files", "total": files.len()}),
+        );
+        let changed_before = changed;
+        let mut reached = 0usize;
         let prefix = format!("{name}:");
         let label = label_of(src);
         let settings = text_settings(&label, words);
@@ -1020,7 +1028,10 @@ pub fn run(
             };
 
         for (rel, path) in &files {
+            job.progress(json!({"done": reached, "failed": errors - before}));
+            reached += 1;
             if deadline.is_some_and(|d| now() > d) {
+                reached -= 1;
                 stopped = true;
                 log(&format!(
                     "{name}: {} minutes up; the rest goes in on the next run",
@@ -1047,7 +1058,7 @@ pub fn run(
                 // unchanged since it was last sent: not even opened
                 let parts = parts_by_file.get(rel).cloned().unwrap_or_default();
                 if reporting {
-                    report.push(file_report(rel, &ns, parts.len(), false));
+                    report.push(file_report(rel, &ns, parts.len(), false, mtime_ns as f64 / 1e9));
                 }
                 seen.extend(parts);
                 stamps.insert(fkey, stamp);
@@ -1066,7 +1077,7 @@ pub fn run(
             let file_parts = parts_of(rel, &text, words, &label);
             if reporting {
                 let n = if text.trim().is_empty() { 0 } else { file_parts.len() };
-                report.push(file_report(rel, &ns, n, true));
+                report.push(file_report(rel, &ns, n, true, mtime_ns as f64 / 1e9));
             }
             for (part, ptext) in file_parts {
                 let key = format!("{prefix}{part}");
@@ -1146,6 +1157,10 @@ pub fn run(
                 Err(Fail::Net(e)) => return Err(e),
             }
         }
+        let end = json!({"done": reached, "total": files.len(), "failed": errors - before,
+            "message": format!("{} change(s){}", changed - changed_before,
+                if stopped { "; stopped by max_minutes, the rest goes in on the next run" } else { "" })});
+        job.end(if stopped { "stopped" } else { "done" }, end);
         if !a.dry && errors == before {
             // with errors, every changed file is read again next run
             if !stopped {

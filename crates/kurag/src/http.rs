@@ -7,7 +7,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use kurag_core::{ids, types::*};
 use serde_json::{Map, Value, json};
@@ -22,6 +22,7 @@ pub struct App {
     pub store: Store,
     pub embed: Embedder,
     pub sources: crate::sources::Sources,
+    pub jobs: crate::jobs::Jobs,
 }
 
 type S = State<Arc<App>>;
@@ -103,6 +104,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sources/{name}", put(source_override).delete(source_reset))
         .route("/sources/{name}/files", get(source_files).put(source_files_report))
         .route("/folders", get(folders_view).put(folders_report))
+        .route("/jobs", get(jobs_list).post(job_start))
+        .route("/jobs/{id}", patch(job_update))
+        .route("/freshness", get(freshness))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     #[allow(unused_mut)]
     let mut routes = Router::new().route("/health", get(health)).merge(api);
@@ -143,6 +147,45 @@ pub(crate) async fn source_reset(State(app): S, Path(name): Path<String>) -> Ans
         Ok(Json(app.sources.view()?))
     })
     .await
+}
+
+async fn job_start(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        let id = app.jobs.start(&body).map_err(unprocessable)?;
+        Ok(Json(json!({"id": id})))
+    })
+    .await
+}
+
+async fn job_update(State(app): S, Path(id): Path<i64>, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || match app.jobs.update(id, &body).map_err(unprocessable)? {
+        true => Ok(Json(json!({"ok": true}))),
+        false => Err(not_found(format!("no job {id}"))),
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct JobsQuery {
+    #[serde(default = "fifty")]
+    limit: usize,
+}
+
+fn fifty() -> usize {
+    50
+}
+
+/// Running jobs and the newest ended ones.
+pub(crate) async fn jobs_list(
+    State(app): S,
+    axum::extract::Query(q): axum::extract::Query<JobsQuery>,
+) -> Answer<Value> {
+    blocking(move || Ok(Json(app.jobs.list(q.limit.clamp(1, 500))?))).await
+}
+
+/// How fresh each namespace is (from kurag-sync's file reports).
+pub(crate) async fn freshness(State(app): S) -> Answer<Value> {
+    blocking(move || Ok(Json(app.sources.freshness()?))).await
 }
 
 /// The folders under the roots, as kurag-sync last listed them.

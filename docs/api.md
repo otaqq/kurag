@@ -25,6 +25,10 @@ Every route but `/health` (and the graph view under `/ui`, which has its own log
 | `GET /sources/<name>/files` | a source's files as last reported, failed and empty first |
 | `PUT /folders` | kurag-sync sends the folders under the roots of its sources file |
 | `GET /folders` | those folders, for the screen to offer |
+| `POST /jobs` | a client reports that a job starts |
+| `PATCH /jobs/<id>` | its progress and its end |
+| `GET /jobs` | running jobs and the newest ended ones, with rate and expected end |
+| `GET /freshness` | per namespace: files, when last checked and read, the dates of its files |
 
 ## Namespaces and ids
 
@@ -230,6 +234,27 @@ state; a complete report drops the files it no longer lists. Answer: `{"files": 
 ok, by path; `q` is a part of the path. `GET /sources` gives per source `files` (counts by status) and `report`
 (`{"at", "complete"}` of the last report).
 
+## Jobs
+
+A client tells the server what it is doing, for the dashboard (kurag-sync does for `run` and `extract`).
+
+`POST /jobs`: `{"kind": "sync", "source": "docs", "namespace": "it.docs", "by": "cli", "machine": "host",
+"endpoints": ["http://gpu:11434/v1"], "unit": "files", "total": 120}`; only `kind` (lower-case letters and `-`) is
+required. Answer: `{"id": 7}`.
+
+`PATCH /jobs/<id>`: any of `{"done": 40, "total": 120, "failed": 1, "state": "running", "message": "...",
+"endpoints": [...]}`; `state` is `running`, `done`, `failed` or `stopped` (the last three end the job). 404 for an
+unknown id.
+
+`GET /jobs?limit=50` (1..500): `{"now": 1796784610.7, "running": [...], "recent": [...]}`, every running job and
+the newest ended ones. Each job has the fields above plus `started_at`, `updated_at`, `ended_at`, `rate` (units a
+second over the last 10 reports), `eta` (the expected end, from that rate) and `silent` (running, but no report for
+15 minutes: its client may have died). The server keeps the newest 500 ended jobs.
+
+`GET /freshness`: `{"namespaces": [{"namespace", "files", "seen_at", "read_at", "oldest", "newest", "empty",
+"failed"}]}` from the file reports (`PUT /sources/<name>/files`, whose files may carry `mtime`): when kurag-sync last
+saw and last read a file of the namespace, and the oldest and newest modification time of its files.
+
 ## Errors
 
 Errors are `{"detail": "message"}` with:
@@ -252,4 +277,5 @@ sections, sections linked to one and the text of a section. Its JSON routes (`/u
 `/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`) are for that page and may change between versions. The
 sources page uses `/ui/sources`, `/ui/sources/<name>`, `/ui/sources/<name>/files` and `/ui/folders`, which are `GET
 /sources`, `PUT` and `DELETE /sources/<name>`, `GET /sources/<name>/files` and `GET /folders` behind the page's
-login.
+login. The home page (the dashboard) and the jobs page use `/ui/jobs` and `/ui/freshness` (`GET /jobs`, `GET
+/freshness`).

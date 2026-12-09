@@ -10,6 +10,9 @@
 //!              [--model M] [--api-base URL ... | --api-bases-file F] [--json-mode schema|object|none]
 //!              [--api-key-env VAR] [--parallel N] [--minutes M] [--limit N] [--dry-run]   knowledge graph
 //!
+//! `--by NAME` (or `KURAG_SYNC_BY`, default `cli`) says who started the run, for the server's dashboard: `run` and
+//! `extract` report their jobs there (jobs.rs), dry runs do not.
+//!
 //! Config: `[rag] url`, `api_key_env` (default RAG_API_KEY); `[text] intro`, `source`; `walls`; `[kinds.<kind>]`
 //! and `[[source]]` (sync.rs); `[extract] model`, `api_base` (a string or a list), `api_key_env`, `json_mode`,
 //! `parallel`, `minutes`. Options win over the config. `--data` holds state and cache (default
@@ -19,6 +22,7 @@ mod config;
 mod entities;
 mod extract;
 mod html;
+mod jobs;
 mod pystr;
 mod read;
 mod roots;
@@ -30,7 +34,7 @@ use std::sync::Arc;
 
 use extract::{Bases, JsonMode, Llm, Model, Rag, Settings, log};
 
-const USAGE: &str = "usage: kurag-sync [--config FILE] [--data DIR] [--env-file FILE] COMMAND
+const USAGE: &str = "usage: kurag-sync [--config FILE] [--data DIR] [--env-file FILE] [--by NAME] COMMAND
   run [--source NAME] [--kind KIND] [--namespace NAMESPACE] [--due] [--dry-run]
   status
   shelves [--source NAME] [--files]
@@ -43,6 +47,7 @@ struct Args {
     config: Option<PathBuf>,
     data: Option<PathBuf>,
     env_file: Option<PathBuf>,
+    by: Option<String>,
     source: Option<String>,
     kind: Option<String>,
     due: bool,
@@ -85,6 +90,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--files" => a.files = true,
             "--file" => a.file = Some(value()?.into()),
             "--env-file" => a.env_file = Some(value()?.into()),
+            "--by" => a.by = Some(value()?),
             "--namespace" => a.namespace = Some(value()?),
             "--model" => a.model = Some(value()?),
             "--api-base" => a.api_base.push(value()?),
@@ -148,6 +154,15 @@ struct Setup {
     env: std::collections::HashMap<String, String>,
     paths: sync::Paths,
     rag: sync::Rag,
+    jobs: jobs::Reporter,
+}
+
+/// Who started the run: --by, else KURAG_SYNC_BY, else "cli".
+fn by(a: &Args) -> String {
+    a.by.clone()
+        .or_else(|| std::env::var("KURAG_SYNC_BY").ok())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "cli".into())
 }
 
 fn setup(a: &Args, cmd: &str) -> Result<Setup, String> {
@@ -160,6 +175,12 @@ fn setup(a: &Args, cmd: &str) -> Result<Setup, String> {
     let url = config::string(rag_cfg, "url").ok_or(format!("{}: [rag] url is missing", config_path.display()))?;
     let key_env = config::string(rag_cfg, "api_key_env").unwrap_or_else(|| "RAG_API_KEY".into());
     let rag = sync::Rag::new(&url, env.get(&key_env).map_or("", String::as_str));
+    let jobs = jobs::Reporter::new(
+        &url,
+        env.get(&key_env).map_or("", String::as_str),
+        &by(a),
+        cmd == "run" && !a.dry_run,
+    );
     // the server keeps the file's sources (to show them on the screen) and gives back the changes made there;
     // without the server, the file alone
     match rag.sources(&config::sources_json(&cfg)) {
@@ -192,6 +213,7 @@ fn setup(a: &Args, cmd: &str) -> Result<Setup, String> {
         env,
         paths: sync::Paths::new(&data),
         rag,
+        jobs,
     })
 }
 
@@ -274,7 +296,7 @@ fn sync_command(cmd: &str, a: Args) -> i32 {
             under: None,
             dry: a.dry_run,
         };
-        return match sync::run(&s.sources, &s.env, &s.paths, &s.rag, &args) {
+        return match sync::run(&s.sources, &s.env, &s.paths, &s.rag, &args, &s.jobs) {
             Ok(rc) => {
                 if rc == 0 && !a.dry_run {
                     sync::mark_runs(&s.paths, &names, started); // with errors, they are due again next hour
@@ -287,7 +309,7 @@ fn sync_command(cmd: &str, a: Args) -> i32 {
             }
         };
     }
-    match sync::run(&s.sources, &s.env, &s.paths, &s.rag, &args) {
+    match sync::run(&s.sources, &s.env, &s.paths, &s.rag, &args, &s.jobs) {
         Ok(rc) => {
             // a full or a kind run also counts for --due (not a part of one namespace)
             if rc == 0 && !a.dry_run && a.namespace.is_none() {
@@ -390,6 +412,12 @@ fn extract_command(a: Args) -> i32 {
         limit: a.limit,
         dry_run: a.dry_run,
         retries: extract::RETRIES.to_vec(),
+        reporter: Some(jobs::Reporter::new(
+            &url,
+            env.get(&rag_key_env).map_or("", String::as_str),
+            &by(&a),
+            !a.dry_run,
+        )),
     };
     let make = |base: &str| -> Arc<dyn Model> { Arc::new(Llm::new(base, &model, &key, mode)) };
     match extract::run(&rag, &mut bases, &make, &settings) {

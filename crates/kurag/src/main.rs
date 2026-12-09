@@ -6,6 +6,7 @@ mod embed;
 mod fts;
 mod http;
 mod import;
+mod jobs;
 mod kg;
 mod recall;
 mod search;
@@ -106,6 +107,10 @@ async fn main() {
     let app = Arc::new(http::App {
         store: store::Store::new(cfg.data_dir.clone(), remote).with_graph(graph),
         embed: embed::Embedder::new(&cfg),
+        jobs: jobs::Jobs::open(&cfg.data_dir).unwrap_or_else(|e| {
+            eprintln!("kurag: {}: {e}", cfg.data_dir.join(sources::DB).display());
+            std::process::exit(2);
+        }),
         sources: sources::Sources::open(&cfg.data_dir).unwrap_or_else(|e| {
             eprintln!("kurag: {}: {e}", cfg.data_dir.join(sources::DB).display());
             std::process::exit(2);

@@ -418,6 +418,8 @@ pub struct Settings {
     pub limit: Option<usize>,
     pub dry_run: bool,
     pub retries: Vec<u64>,
+    /// tells the server about this extraction (crate::jobs); None in tests
+    pub reporter: Option<crate::jobs::Reporter>,
 }
 
 type Done = (Chunk, String, Result<(Value, f64), String>);
@@ -451,6 +453,17 @@ pub fn run(
         limit = Some(cap.values().sum::<usize>() * 2);
     }
     let deadline = s.minutes.map(|m| Instant::now() + Duration::from_secs_f64(m * 60.0));
+    let mut job = match &s.reporter {
+        Some(r) if r.is_on() => {
+            let (_, remaining) = server.todo(&s.namespace, 1)?;
+            let total = limit.map_or(remaining, |l| (l as i64).min(remaining));
+            Some(r.start(
+                "extract",
+                json!({"namespace": s.namespace, "unit": "chunks", "total": total, "endpoints": bases.current()}),
+            ))
+        }
+        _ => None,
+    };
     let mut failed: HashSet<String> = HashSet::new();
     let mut seen: HashSet<String> = HashSet::new(); // sent to a model in this run (a dry run marks nothing done)
     let mut busy: HashMap<String, usize> = HashMap::new();
@@ -521,6 +534,9 @@ pub fn run(
         if pending.is_empty() {
             break;
         }
+        if let Some(j) = job.as_mut() {
+            j.progress(json!({"done": done, "failed": failed.len(), "endpoints": cap.keys().collect::<Vec<_>>()}));
+        }
         let first = rx.recv().map_err(|e| e.to_string())?;
         let mut finished = vec![first];
         finished.extend(rx.try_iter());
@@ -571,6 +587,18 @@ pub fn run(
     } else {
         seconds.iter().sum::<f64>() / seconds.len() as f64
     };
+    if let Some(j) = job.as_mut() {
+        let state = if left > 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+            "stopped"
+        } else {
+            "done"
+        };
+        j.end(
+            state,
+            json!({"done": done, "failed": failed.len(), "message": format!(
+                "{entities} entities, {relations} relations, {avg:.1} s per chunk, {left} left")}),
+        );
+    }
     log(&format!(
         "done: {done} chunks, {entities} entities, {relations} relations, {} failed, {avg:.1} s per chunk, {:.0} s in all, {left} left{}",
         failed.len(),
@@ -765,6 +793,7 @@ mod tests {
             limit: None,
             dry_run: false,
             retries: vec![0, 0],
+            reporter: None,
         }
     }
 

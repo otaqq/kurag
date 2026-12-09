@@ -64,6 +64,16 @@ const MSG = {
     truncated: "(cut: too deep or too many folders)", filterFolders: "part of the folder path", shownOf: (a, b) => `${a} of ${b} shown`,
     usePath: "Use as path", addPath: "Add to path", mapTo: "Map to a namespace…", folderNs: "Namespace of this folder…", fileNs: "Namespace of this file…",
     nsPlaceholder: "namespace (e.g. it.docs)", ok: "OK", filesN: (n) => `${n} files`,
+    running: "Running", recent: "Recently ended", noRunning: "Nothing is running.", noRecent: "No job has ended yet.",
+    colKind: "Job", colWhat: "What", colWho: "Who / where", colStarted: "Started", colProgress: "Progress", colRate: "Rate",
+    colEta: "Expected end", colEnded: "Ended", colTook: "Took", colResult: "Result",
+    st_running: "running", st_done: "done", st_stopped: "stopped", st_jobfailed: "failed", silent: "silent for over 15 min: may have died",
+    perMin: (n, u) => `${n} ${u}/min`, perSec: (n, u) => `${n} ${u}/s`, failedN: (n) => `${n} failed`,
+    freshness: "How fresh the namespaces are", freshHelp: "From kurag-sync's file reports: when it last checked and last read a file of the namespace, and the dates of its files (modification times).",
+    colChecked: "Last checked", colReadAt: "Last read", colNewest: "Newest file", colOldest: "Oldest file", colEmpty: "No text", colFailedN: "Failed",
+    noFresh: "No file reports yet (kurag-sync sends them after each full run).",
+    jobsRunning: (n) => `jobs running ${n}`, jobsSilent: (n) => `${n} silent`, tileJobs: "jobs running",
+    jobsHelp: "Jobs report to the server as they go (kurag-sync run and extract); the expected end comes from the rate of the last reports. Updated every 5 seconds.",
   },
   ja: {
     g_find: "探す", g_knowledge: "知識", g_run: "動かす",
@@ -116,6 +126,16 @@ const MSG = {
     truncated: "（深すぎるか多すぎて、途中まで）", filterFolders: "フォルダの path の一部", shownOf: (a, b) => `${b} 件のうち ${a} 件`,
     usePath: "path にする", addPath: "path に足す", mapTo: "棚に割り当てる…", folderNs: "このフォルダの棚…", fileNs: "このファイルの棚…",
     nsPlaceholder: "棚（namespace。例: it.docs）", ok: "OK", filesN: (n) => `ファイル ${n}`,
+    running: "動いている仕事", recent: "最近終わった仕事", noRunning: "動いている仕事はありません。", noRecent: "まだ終わった仕事はありません。",
+    colKind: "仕事", colWhat: "何を", colWho: "誰が・どこで", colStarted: "始めた時刻", colProgress: "進み具合", colRate: "速さ",
+    colEta: "終わる見込み", colEnded: "終わった時刻", colTook: "かかった時間", colResult: "結果",
+    st_running: "実行中", st_done: "完了", st_stopped: "途中で止めた", st_jobfailed: "失敗", silent: "15 分以上報告がない: 止まったかもしれない",
+    perMin: (n, u) => `${n} ${u}/分`, perSec: (n, u) => `${n} ${u}/秒`, failedN: (n) => `失敗 ${n}`,
+    freshness: "棚の新しさ", freshHelp: "kurag-sync のファイルの報告から: その棚のファイルを最後に確かめた時刻・最後に読んだ時刻と、ファイルの日付（更新時刻）の幅。",
+    colChecked: "最後に確かめた", colReadAt: "最後に読んだ", colNewest: "一番新しいファイル", colOldest: "一番古いファイル", colEmpty: "文字なし", colFailedN: "失敗",
+    noFresh: "まだファイルの報告がありません（kurag-sync が全部を読む run のたびに送ります）。",
+    jobsRunning: (n) => `動いている仕事 ${n}`, jobsSilent: (n) => `応答なし ${n}`, tileJobs: "動いている仕事",
+    jobsHelp: "仕事は進みながらサーバーに報告します（kurag-sync の run と extract）。終わる見込みは、最近の報告の速さから出します。5 秒ごとに更新。",
   },
 };
 
@@ -164,12 +184,85 @@ const totals = (ns) => ({ n: Object.keys(ns).length, chunks: Object.values(ns).r
 
 // ---------- pages ----------
 
-function Home({ ns }) {
+// ---- jobs: what kurag-sync and the others are doing
+const dur = (s) => {
+  if (s === null || s === undefined || !isFinite(s)) return "—";
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${x}s` : `${x}s`;
+};
+const rateText = (r, u) => !r ? "—" : r >= 1 ? t("perSec", r.toFixed(1), u || "") : t("perMin", (r * 60).toFixed(1), u || "");
+const what = (j) => [j.source, j.namespace].filter(Boolean).join(" · ") || "—";
+function jobVisible(j, walls, src) {
+  const s = j.source && src ? src.sources.find(x => x.name === j.source) : null;
+  return inScope(j.namespace ? wallOf(j.namespace, walls) : null) && inScope(s ? s.wall : null);
+}
+function Who({ j }) {
+  return html`${j.by || "—"}${j.machine ? html` · ${j.machine}` : null}
+    ${(j.endpoints || []).length ? html`<div class="small muted">${j.endpoints.map(e => html`<span class="chip">${String(e).replace(/^https?:\/\//, "")}</span>`)}</div>` : null}`;
+}
+function Bar({ j }) {
+  const pct = j.total ? Math.min(100, 100 * j.done / j.total) : null;
+  return html`<div class="bar"><div class="bar-fill" style=${`width:${pct ?? 0}%`}></div></div>
+    <div class="small">${fmt(j.done)}${j.total !== null ? ` / ${fmt(j.total)}` : ""} ${j.unit || ""}${pct !== null ? ` (${pct.toFixed(0)}%)` : ""}
+      ${j.failed ? html` <span class="warn">${t("failedN", j.failed)}</span>` : null}</div>`;
+}
+function JobTables({ jobs, walls, src, recentMax }) {
+  if (!jobs) return html`<p class="muted">${t("loading")}</p>`;
+  const run = jobs.running.filter(j => jobVisible(j, walls, src));
+  const rec = jobs.recent.filter(j => jobVisible(j, walls, src)).slice(0, recentMax);
+  return html`
+    <h2>${t("running")}</h2>
+    ${!run.length ? html`<p class="empty">${t("noRunning")}</p>` : html`<div class="scroll"><table>
+      <thead><tr><th>${t("colKind")}</th><th>${t("colWhat")}</th><th>${t("colWho")}</th><th>${t("colStarted")}</th>
+        <th>${t("colProgress")}</th><th>${t("colRate")}</th><th>${t("colEta")}</th></tr></thead>
+      <tbody>${run.map(j => html`<tr class=${j.silent ? "silent" : ""} title=${j.silent ? t("silent") : ""}>
+        <td>${j.kind}${j.silent ? html` <span class="chip st-failed">!</span>` : null}</td><td class="wrap">${what(j)}</td>
+        <td class="wrap"><${Who} j=${j} /></td><td>${when(j.started_at)}</td><td class="prog"><${Bar} j=${j} /></td>
+        <td>${rateText(j.rate, j.unit)}</td><td>${j.eta ? html`${when(j.eta)}<div class="small muted">${dur(j.eta - jobs.now)}</div>` : "—"}</td></tr>`)}</tbody>
+    </table></div>`}
+    <h2>${t("recent")}</h2>
+    ${!rec.length ? html`<p class="empty">${t("noRecent")}</p>` : html`<div class="scroll"><table>
+      <thead><tr><th>${t("colKind")}</th><th>${t("colWhat")}</th><th>${t("colWho")}</th><th>${t("colStarted")}</th>
+        <th>${t("colTook")}</th><th>${t("colResult")}</th></tr></thead>
+      <tbody>${rec.map(j => html`<tr>
+        <td>${j.kind}</td><td class="wrap">${what(j)}</td><td class="wrap"><${Who} j=${j} /></td>
+        <td>${when(j.started_at)}</td><td>${dur(j.ended_at - j.started_at)}</td>
+        <td class="wrap"><span class=${"chip " + (j.state === "done" ? "st-ok" : j.state === "failed" ? "st-failed" : "st-empty")}>${t(j.state === "failed" ? "st_jobfailed" : "st_" + j.state)}</span>
+          ${fmt(j.done)}${j.total !== null ? ` / ${fmt(j.total)}` : ""} ${j.unit || ""}${j.failed ? html` <span class="warn">${t("failedN", j.failed)}</span>` : null}
+          ${j.message ? html`<div class="small muted">${j.message}</div>` : null}</td></tr>`)}</tbody>
+    </table></div>`}`;
+}
+
+function Freshness({ ns, walls }) {
+  const [f, setF] = useState(null), [err, setErr] = useState(null);
+  useEffect(() => { get("ui/freshness").then(setF, e => setErr(e.message)); }, []);
+  if (err) return html`<p class="warn">${err}</p>`;
+  if (!f) return html`<p class="muted">${t("loading")}</p>`;
+  const rows = f.namespaces.filter(r => inScope(wallOf(r.namespace, walls)));
+  const day = (s) => s ? new Date(s * 1000).toLocaleDateString(lang) : "—";
+  return html`<h2>${t("freshness")}</h2><p class="help">${t("freshHelp")}</p>
+    ${!rows.length ? html`<p class="empty">${t("noFresh")}</p>` : html`<div class="scroll"><table>
+      <thead><tr><th>${t("colNamespace")}</th><th class="num">${t("colChunks")}</th><th class="num">${t("colFiles")}</th>
+        <th class="num">${t("colEmpty")}</th><th class="num">${t("colFailedN")}</th><th>${t("colChecked")}</th><th>${t("colReadAt")}</th>
+        <th>${t("colNewest")}</th><th>${t("colOldest")}</th></tr></thead>
+      <tbody>${rows.map(r => html`<tr><td>${r.namespace}</td><td class="num">${ns[r.namespace] !== undefined ? fmt(ns[r.namespace]) : "—"}</td>
+        <td class="num">${fmt(r.files)}</td><td class="num">${r.empty ? html`<span class="warn">${fmt(r.empty)}</span>` : 0}</td>
+        <td class="num">${r.failed ? html`<span class="warn">${fmt(r.failed)}</span>` : 0}</td>
+        <td>${when(r.seen_at)}</td><td>${when(r.read_at)}</td><td>${day(r.newest)}</td><td>${day(r.oldest)}</td></tr>`)}</tbody>
+    </table></div>`}`;
+}
+
+function Home({ ns, jobs, walls, src }) {
   const { n, chunks } = totals(ns);
+  const running = jobs ? jobs.running.filter(j => jobVisible(j, walls, src)).length : null;
   return html`<div class="tiles">
+      <a class="tile" href="#/jobs"><div class="tile-n">${running ?? "—"}</div><div class="muted">${t("tileJobs")}</div></a>
       <a class="tile" href="#/namespaces"><div class="tile-n">${fmt(n)}</div><div class="muted">${t("nsCount")}</div></a>
       <div class="tile"><div class="tile-n">${fmt(chunks)}</div><div class="muted">${t("chunkCount")}</div></div>
-    </div>`;
+    </div>
+    <${JobTables} jobs=${jobs} walls=${walls} src=${src} recentMax=${10} />
+    <${Freshness} ns=${ns} walls=${walls} />`;
 }
 
 function Namespaces({ ns }) {
@@ -431,10 +524,14 @@ function Source({ src, name, onSrc }) {
     <${Files} name=${name} report=${s.report} counts=${s.files} s=${s} save=${save} />`;
 }
 
-function Footer({ ns }) {
+function Footer({ ns, jobs, walls, src }) {
   if (!ns) return html`<footer class="foot"></footer>`;
   const { n, chunks } = totals(ns);
-  return html`<footer class="foot"><span>${t("nsCount")} ${fmt(n)}</span><span>${t("chunkCount")} ${fmt(chunks)}</span></footer>`;
+  const run = jobs ? jobs.running.filter(j => jobVisible(j, walls, src)) : [];
+  const silent = run.filter(j => j.silent).length;
+  return html`<footer class="foot">
+    <a href="#/jobs">${t("jobsRunning", run.length)}</a>${silent ? html`<span class="warn">${t("jobsSilent", silent)}</span>` : null}
+    <span class="grow"></span><span>${t("nsCount")} ${fmt(n)}</span><span>${t("chunkCount")} ${fmt(chunks)}</span></footer>`;
 }
 
 function App() {
@@ -447,7 +544,15 @@ function App() {
   useEffect(() => { const f = () => setR(route()); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   useEffect(() => {
     Promise.all([get("ui/namespaces"), get("ui/sources")])
-      .then(([ns, src]) => setS({ ns, src, error: null }), e => setS(x => ({ ...x, error: e.message })));
+      .then(([ns, src]) => setS(x => ({ ...x, ns, src, error: null })), e => setS(x => ({ ...x, error: e.message })));
+  }, []);
+  // jobs every 5 seconds, for the footer, home and the jobs page
+  const [jobs, setJobs] = useState(null);
+  useEffect(() => {
+    const go = () => get("ui/jobs?limit=200").then(setJobs, () => {});
+    go();
+    const id = setInterval(go, 5000);
+    return () => clearInterval(id);
   }, []);
   useEffect(() => { document.documentElement.lang = lang; document.title = "kurag · " + t(r.name) + (r.id ? " · " + r.id : ""); });
 
@@ -457,7 +562,8 @@ function App() {
   let body = null;
   if (!s.ns || !s.src) body = html`<p class="muted">${t("loading")}</p>`;
   else if (r.name === "graph") body = html`<${Graph} id=${r.id} walls=${walls} />`;
-  else if (r.name === "home") body = html`<${Home} ns=${ns} />`;
+  else if (r.name === "home") body = html`<${Home} ns=${ns} jobs=${jobs} walls=${walls} src=${s.src} />`;
+  else if (r.name === "jobs") body = html`<p class="help">${t("jobsHelp")}</p><${JobTables} jobs=${jobs} walls=${walls} src=${s.src} recentMax=${200} />`;
   else if (r.name === "namespaces") body = html`<${Namespaces} ns=${ns} />`;
   else if (r.name === "sources") body = r.id ? html`<${Source} src=${s.src} name=${r.id} onSrc=${setSrc} />` : html`<${Sources} src=${s.src} onSrc=${setSrc} />`;
   else body = html`<p class="empty">${t("notYet")}</p>`;
@@ -481,7 +587,7 @@ function App() {
         ${body}
       </main>
     </div>
-    <${Footer} ns=${ns} />`;
+    <${Footer} ns=${ns} jobs=${jobs} walls=${walls} src=${s.src} />`;
 }
 
 const root = document.getElementById("root");
