@@ -738,11 +738,22 @@ function AddSource({ kind, src, ns, onSrc }) {
 }
 
 // One key: shown, or edited in place (text for text, a box for true/false, JSON for the rest)
+// A value laid out: an object one key per line (key = value), a list one item per line unless it is short
+function Val({ v }) {
+  if (Array.isArray(v)) {
+    const flat = v.every(x => x === null || typeof x !== "object");
+    if (flat && v.length <= 3 && JSON.stringify(v).length <= 60) return html`<code>${show(v)}</code>`;
+    return html`<ul class="val">${v.map(x => html`<li><${Val} v=${x} /></li>`)}</ul>`;
+  }
+  if (isObj(v)) return html`<ul class="val">${Object.entries(v).map(([k, x]) => html`<li><code class="k">${k}</code> = <${Val} v=${x} /></li>`)}</ul>`;
+  return html`<code>${show(v)}</code>`;
+}
+
 function KeyRow({ k, over, save }) {
   const [editing, setEditing] = useState(false);
   const v = k.value;
   const [text, setText] = useState("");
-  const start = () => { setText(typeof v === "string" ? v : JSON.stringify(v ?? "")); setEditing(true); };
+  const start = () => { setText(typeof v === "string" ? v : JSON.stringify(v ?? "", null, 2)); setEditing(true); };
   const commit = () => {
     let nv = text;
     if (typeof v !== "string") { try { nv = JSON.parse(text); } catch { nv = text; } }
@@ -751,13 +762,13 @@ function KeyRow({ k, over, save }) {
   const value = typeof v === "boolean"
     ? html`<label><input type="checkbox" checked=${v} onChange=${e => save(k.key, e.target.checked)} /> ${show(v)}</label>`
     : editing
-      ? html`<span class="edit"><textarea rows=${Math.min(8, 1 + (text.match(/\n/g) || []).length)} value=${text} onInput=${e => setText(e.target.value)}></textarea>
+      ? html`<span class="edit"><textarea rows=${Math.min(24, 1 + (text.match(/\n/g) || []).length)} value=${text} onInput=${e => setText(e.target.value)}></textarea>
           <button onClick=${commit}>${t("save")}</button><button onClick=${() => setEditing(false)}>${t("cancel")}</button></span>`
-      : html`<code>${show(v)}</code>`;
+      : html`<${Val} v=${v} />`;
   return html`<tr class=${"from-" + k.from}>
     <td><code>${k.key}</code></td>
     <td class="wrap">${value}</td>
-    <td class="wrap muted"><code>${show(k.toml)}</code></td>
+    <td class="wrap muted">${k.toml === undefined || k.toml === null ? null : html`<${Val} v=${k.toml} />`}</td>
     <td>${t("from_" + k.from)}</td>
     <td>${!editing && typeof v !== "boolean" && k.from !== "removed" ? html`<button onClick=${start}>${t("edit")}</button>` : null}
       ${k.from !== "removed" ? html` <button onClick=${() => save(k.key, null)}>${t("remove")}</button>` : null}
