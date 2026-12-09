@@ -39,13 +39,13 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s CMD ["/usr/local/bin
 ENTRYPOINT ["/usr/local/bin/kurag"]
 
 # kurag-sync with what it calls: pdftotext (poppler-utils, poppler-data for Japanese and other CJK fonts' tables),
-# git, trafilatura (the default `extract` of web sources: HTML to Markdown, keeps headings and code; Python, in a
+# Tesseract with Japanese and English (the default OCR of scanned PDFs, `[source.ocr]`), git, trafilatura (the default `extract` of web sources: HTML to Markdown, keeps headings and code; Python, in a
 # venv on PATH), CA certificates and time zones (a cron schedule is in local time: set TZ). For `kurag-sync work` (resident)
 # beside the server; the folders it reads are mounted at the paths of the sources file. Build:
 #   docker build -f docker/Dockerfile --target sync -t kurag-sync .
 FROM debian:13-slim AS sync
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils poppler-data git ca-certificates tzdata \
-        python3 python3-venv \
+        tesseract-ocr tesseract-ocr-jpn python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/trafilatura && /opt/trafilatura/bin/pip install --no-cache-dir -q trafilatura==2.4.0
 # PYTHONWARNINGS: trafilatura's dependencies warn on every call (an optional SOCKS module); kurag-sync reads only

@@ -839,7 +839,7 @@ fn label_of(src: &Table) -> String {
     }
 }
 
-fn now() -> f64 {
+pub fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
@@ -1043,6 +1043,15 @@ pub fn run(
             .get("max_minutes")
             .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)));
         let deadline = max_minutes.map(|m| now() + m * 60.0);
+        let ocr = match crate::ocr::Ocr::from(src, deadline) {
+            Ok(o) => o,
+            Err(e) => {
+                errors += 1;
+                log(&format!("{name}: {e}"));
+                job.end("failed", json!({"message": e}));
+                continue;
+            }
+        };
         let mut stamps: Map<String, Value> = Map::new();
         let mut parts_by_file: HashMap<String, Vec<String>> = HashMap::new();
         for k in state.keys() {
@@ -1138,7 +1147,12 @@ pub fn run(
                     use std::os::unix::fs::MetadataExt;
                     meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128
                 };
-                let stamp = json!([meta.len(), mtime_ns as i64, ns, settings]);
+                // OCR'd files: its settings in the stamp too, so turning it on reads the scanned books again
+                let ocr_here = ocr.as_ref().filter(|o| o.applies(rel, &ns));
+                let stamp = match ocr_here {
+                    Some(o) => json!([meta.len(), mtime_ns as i64, ns, format!("{settings}+ocr:{}", o.hash)]),
+                    None => json!([meta.len(), mtime_ns as i64, ns, settings]),
+                };
                 let fkey = format!("{prefix}{rel}");
                 if file_stamps.get(&fkey) == Some(&stamp) {
                     // unchanged since it was last sent: not even opened
@@ -1158,6 +1172,30 @@ pub fn run(
                     }
                     seen.extend(parts_by_file.get(rel).cloned().unwrap_or_default());
                     continue;
+                };
+                let text = match ocr_here.map(|o| o.fill(path, text.clone(), &paths.cache)) {
+                    None => text,
+                    Some(Ok(t)) => t,
+                    Some(Err(crate::ocr::Unfinished::Time)) => {
+                        // the old parts stay until the book is read through
+                        seen.extend(parts_by_file.get(rel).cloned().unwrap_or_default());
+                        reached -= 1;
+                        stopped = true;
+                        log(&format!(
+                            "{name}: {} minutes up; the rest goes in on the next run",
+                            max_minutes.unwrap_or(0.0)
+                        ));
+                        break;
+                    }
+                    Some(Err(crate::ocr::Unfinished::Failed)) => {
+                        errors += 1;
+                        if reporting {
+                            report.push(json!({"path": rel, "namespace": ns, "status": "failed", "opened": true,
+                                "reason": "OCR failed (kurag-sync's log says why)"}));
+                        }
+                        seen.extend(parts_by_file.get(rel).cloned().unwrap_or_default());
+                        continue;
+                    }
                 };
                 stamps.insert(fkey, stamp);
                 (text, mtime_ns as f64 / 1e9)

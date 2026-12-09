@@ -186,6 +186,7 @@ Keys of every `[[source]]`:
 | `kind` | all | the `[kinds.<kind>]` schedule, and `run --kind` |
 | `cron`, `every`, `at` | all | own schedule (wins over the kind's): `cron` "min hour day month weekday" (the minute is not used, runs once in a matching hour), `every` "30m" / "1h" / "2d" with 10 minutes of slack, `at` the hour an `every` source may run |
 | `max_minutes` | all | stop the source after this long; the rest goes in on the next run, nothing is deleted as gone |
+| `[source.ocr]` | all | OCR of scanned PDFs (below) |
 | `prefer` | all | `["epub", "pdf"]`: of files with the same folder and name, read only the first extension listed |
 | `label` | all | the "where" of parts (default: `name`; none for shelf sources, whose paths are absolute) |
 | `namespace` | git, dir | the namespace every file goes to |
@@ -197,7 +198,8 @@ Keys of every `[[source]]`:
 
 Files are read as Markdown (`.md`, split at `## ` outside code fences), PDF (`.pdf`, one part per page through
 `pdftotext`), EPUB (`.epub`, one part per chapter of the spine) or plain text (anything else, one part). PDF pages and
-EPUB chapters with fewer than 50 letters are left out (scans without a text layer). Parts are cut into chunks of at
+EPUB chapters with fewer than 50 letters are left out (scans without a text layer), unless the source has
+`[source.ocr]` (below). Parts are cut into chunks of at
 most 1,500 characters at paragraph breaks, each after the first starting with "title › section", followed by the
 `### ` .. `###### ` headings open where the chunk starts ("title › section › 2 Setup › 2.1 Install"), so a
 chunk far below its heading still says what it is about. A paragraph that is only headings is not left at the end of
@@ -206,6 +208,32 @@ with such headings keep a different sha256 in the state, so after an upgrade fro
 run reads every file once and sends only the parts with such headings (their chunks are replaced, so the knowledge
 graph extracts them again). Measured on one install (2026-11-15): 170 of the parts sent again, from about 1,500
 files.
+
+### OCR of scanned PDFs (`[source.ocr]`)
+
+```toml
+[source.ocr]
+skip = ["academic.math", "academic.phys"]   # namespaces left out, with what is below them (default none)
+lang = "jpn+eng"                            # Tesseract languages (default)
+share = 0.5                                 # OCR a PDF when at least this share of its pages has no text (default)
+# command = ["sh", "-c", "...", "ocr", "{file}", "{page}", "{lang}"]   # default: pdftoppm (300 dpi) | tesseract
+```
+
+A PDF whose pages mostly have no text layer (fewer than 50 letters on at least `share` of its pages) gets those
+pages read by an external command, one page at a time; pages with text keep pdftotext's text, and PDFs with text are
+not touched. The command gets `{file}`, `{page}` (1-based) and `{lang}` filled in and writes the page's text to
+stdout. The default renders the page with `pdftoppm` and reads it with Tesseract (`tesseract-ocr`,
+`tesseract-ocr-jpn` in the `sync` image).
+
+OCR is slow, so it runs inside the source's run and stops with its `max_minutes`: the pages read are kept in
+`cache/ocr/`, the book keeps its old parts, and the next run goes on from the next page. Turning `[source.ocr]` on
+or changing it opens the PDFs it applies to again (it is part of their stamp); the ones with text are only read from
+`cache/text/`. A failing command counts as an error of the run (logged with the page) and the book is tried again
+next run.
+
+Measured on one machine (2026-12-09, 4-core CPU, OCRmyPDF with Tesseract 5.5, 10 pages each): a scanned Japanese
+book 2.9 s per page with readable text; an English mathematics book 0.6 s per page, prose readable, formulas broken.
+Books with many formulas need another reader, so leave their namespaces out with `skip`.
 
 ### Web sources
 
@@ -355,6 +383,7 @@ back at the end, also on errors; when every machine is taken back the extraction
 | `state/runs.json` | source -> start of its last run without errors (for `--due`) |
 | `state/lock` | one run at a time; a second waits up to 30 minutes |
 | `cache/text/` | extracted PDF and EPUB text, until the file's size or time changes |
+| `cache/ocr/` | pages of scanned PDFs read by OCR (`[source.ocr]`), until the file or the OCR command changes |
 | `cache/git/<name>` | git work trees |
 
 Deleting `files.json` makes the next run read every file again (and send only what changed); deleting `state.json`
