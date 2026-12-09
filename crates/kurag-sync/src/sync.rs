@@ -926,7 +926,21 @@ pub fn run(
                     continue;
                 };
                 let roots: Vec<PathBuf> = if typ == "web" {
-                    match crate::web::fetch(src, &paths.cache) {
+                    // the judge of borderline papers, when the source has one (`[source.papers.judge]`)
+                    let judge = src
+                        .get("papers")
+                        .and_then(|p| p.get("judge"))
+                        .and_then(Toml::as_table)
+                        .and_then(|jt| {
+                            match crate::judge::LlmJudge::from(jt, crate::config::table(&src_cfg.cfg, "extract"), env) {
+                                Ok(j) => Some(j),
+                                Err(e) => {
+                                    log(&format!("{name}: no judge: {e}"));
+                                    None
+                                }
+                            }
+                        });
+                    match crate::web::fetch(src, &paths.cache, judge.as_ref().map(|j| j as &dyn crate::judge::Judge)) {
                         Ok(crate::web::Fetched::Dir(p)) => vec![p],
                         Ok(crate::web::Fetched::Mem(pages)) => {
                             mem_files = Some(pages.keys().map(|r| (r.clone(), PathBuf::from(r))).collect());

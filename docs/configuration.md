@@ -226,7 +226,11 @@ from = "hf-daily"                              # Hugging Face Daily Papers
 after_days = 3                                 # days at least this old (their upvotes have settled)
 days = 7                                       # this many days back from there
 take = 50                                      # upvotes at least: taken
-consider = 20                                  # upvotes at least (below take): for a judge, not built yet (counted only)
+consider = 20                                  # upvotes at least (below take): asked to the judge, if there is one
+[source.papers.judge]                          # an LLM scores the borderline papers (below)
+genres = "judge-genres.md"                     # a file: the genres and their weights (high, mid, low, none), in your words
+take = 7                                       # score at least (1 to 10): taken
+max = 20                                       # at most this many new judgements a run; the rest the next run
 interval = 1.0                                 # seconds between requests to one host (default 1; robots' Crawl-delay wins if longer)
 extract = "trafilatura --output-format markdown --formatting --with-metadata --no-comments"   # the default
 on_gone = "keep"                               # keep (default) or delete: pages that answer 404 / 410 three runs in a row, or that the lists no longer name
@@ -236,7 +240,12 @@ fetch = "download"                             # download (default): keep a copy
 `[source.papers]` adds papers: each paper of Hugging Face Daily Papers on those days with at least `take` upvotes is
 fetched from arXiv's HTML version (`arxiv.org/html/<id>`), or its abstract page when there is none, and its front
 matter gets `arxiv`, `title`, `upvotes`, `daily_papers` (the day it was listed) and `organization`. arXiv's
-robots.txt asks 15 seconds between requests, which is obeyed. Measured on 30 days (936 papers, 2026-12): 39 papers a
+robots.txt asks 15 seconds between requests, which is obeyed. With `[source.papers.judge]`, the papers between `consider` and `take` go to a judge: `[extract]`'s model
+(on one slot leased from `[extract.lease]` when there is a paper to judge, else `[extract] api_base`) reads the
+title and abstract with the genres file, answers a genre, its weight, a score from 1 to 10 and a reason, and a paper
+with at least the judge's `take` is fetched like the others, with `judge_score` and `judge_genre` in its front
+matter. Decisions are kept in `cache/web/<name>/judged.json`, so a paper is judged once; no free machine leaves the
+rest for the next run. On a 4 GB GPU with gemma3:12b mostly on the CPU a judgement took about a minute. Measured on 30 days (936 papers, 2026-12): 39 papers a
 day (median), upvotes median 11, 9.7 papers a day with 20 or more, 2.8 with 50 or more; an HTML paper is about
 100,000 characters and 20 headings.
 

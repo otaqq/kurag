@@ -25,6 +25,7 @@ mod entities;
 mod extract;
 mod html;
 mod jobs;
+mod judge;
 mod lease;
 mod pystr;
 mod read;

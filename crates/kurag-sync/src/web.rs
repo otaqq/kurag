@@ -258,6 +258,69 @@ pub fn rel_path(url: &str, ext: &str) -> String {
     format!("{p}{ext}")
 }
 
+/// The borderline papers the judge takes: decisions kept in `judged` (a paper is judged once), at most `max` new
+/// ones per run (the rest next run); a judge that cannot answer (no machine free) stops the judging for this run.
+fn judge_papers(
+    judge: &dyn crate::judge::Judge,
+    papers: &[Candidate],
+    judged: &Path,
+    take: i64,
+    max: usize,
+    name: &str,
+) -> Vec<Page> {
+    let mut kept = crate::judge::load(judged);
+    let (mut out, mut asked, mut yes, mut no) = (Vec::new(), 0usize, 0usize, 0usize);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    for c in papers {
+        let score = match kept.get(&c.id).and_then(|v| v["score"].as_i64()) {
+            Some(s) => s,
+            None => {
+                if asked >= max {
+                    continue;
+                }
+                asked += 1;
+                match judge.judge(&c.title, &c.summary) {
+                    Ok(v) => {
+                        log(&format!(
+                            "{name}: judged {} ({}): {} [{}, {}] {}",
+                            c.id, c.title, v.score, v.genre, v.weight, v.reason
+                        ));
+                        kept.insert(c.id.clone(), crate::judge::record(&v, now));
+                        v.score
+                    }
+                    Err(e) => {
+                        log(&format!("{name}: judge: {e}; the rest waits for the next run"));
+                        break;
+                    }
+                }
+            }
+        };
+        if score >= take {
+            yes += 1;
+            let mut page = c.page.clone();
+            page.meta.push(("judge_score".into(), score.to_string()));
+            if let Some(g) = kept.get(&c.id).and_then(|v| v["genre"].as_str()) {
+                page.meta
+                    .push(("judge_genre".into(), format!("\"{}\"", g.replace('"', "'"))));
+            }
+            out.push(page);
+        } else {
+            no += 1;
+        }
+    }
+    let waiting = papers.iter().filter(|c| !kept.contains_key(&c.id)).count();
+    log(&format!(
+        "{name}: judge: {yes} taken, {no} left out, {asked} asked this run, {waiting} waiting"
+    ));
+    if let Ok(t) = serde_json::to_string_pretty(&kept) {
+        let _ = std::fs::write(judged, t);
+    }
+    out
+}
+
 /// A page to fetch: its URL, another to try when that one is gone (a paper's abstract page when it has no HTML
 /// version), and lines for its front matter (what was known when it was picked).
 #[derive(Clone, Debug, PartialEq)]
@@ -277,14 +340,23 @@ impl Page {
     }
 }
 
+/// A borderline paper for the judge: its page, arXiv id, title and abstract.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub page: Page,
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+}
+
 /// Papers of Hugging Face Daily Papers (`[source.papers] from = "hf-daily"`): the days from `after_days` (default 3:
-/// upvotes settle) back `days` (default 7), the papers with at least `take` upvotes (default 50). Those with at least
-/// `consider` (below `take`) are counted for the judge (not built yet) and left out.
+/// upvotes settle) back `days` (default 7), the papers with at least `take` upvotes (default 50), and those with at
+/// least `consider` (below `take`) as candidates for the judge.
 pub fn hf_daily(
     get: &dyn Fn(&str) -> Result<String, String>,
     t: &Table,
     today: chrono::NaiveDate,
-) -> (Vec<Page>, usize) {
+) -> (Vec<Page>, Vec<Candidate>) {
     let int = |k: &str, d: i64| t.get(k).and_then(toml::Value::as_integer).unwrap_or(d);
     let (after, days, take) = (int("after_days", 3), int("days", 7).max(1), int("take", 50));
     let consider = int("consider", take);
@@ -292,7 +364,7 @@ pub fn hf_daily(
         .get("api")
         .and_then(toml::Value::as_str)
         .unwrap_or("https://huggingface.co/api/daily_papers");
-    let (mut out, mut borderline) = (Vec::new(), 0usize);
+    let (mut out, mut borderline) = (Vec::new(), Vec::new());
     for i in after..after + days {
         let day = today - chrono::Duration::days(i);
         let js: Value = match get(&format!("{base}?date={day}"))
@@ -312,10 +384,6 @@ pub fn hf_daily(
             if up < consider {
                 continue;
             }
-            if up < take {
-                borderline += 1;
-                continue;
-            }
             let one = |v: &Value| v.as_str().unwrap_or("").replace('\n', " ").replace('"', "'");
             let mut meta = vec![
                 ("arxiv".to_string(), id.to_string()),
@@ -329,11 +397,21 @@ pub fn hf_daily(
             {
                 meta.push(("organization".to_string(), format!("\"{}\"", o.replace('"', "'"))));
             }
-            out.push(Page {
+            let page = Page {
                 url: format!("https://arxiv.org/html/{id}"),
                 alt: Some(format!("https://arxiv.org/abs/{id}")),
                 meta,
-            });
+            };
+            if up < take {
+                borderline.push(Candidate {
+                    page,
+                    id: id.to_string(),
+                    title: p["title"].as_str().unwrap_or("").to_string(),
+                    summary: p["summary"].as_str().unwrap_or("").to_string(),
+                });
+            } else {
+                out.push(page);
+            }
         }
     }
     (out, borderline)
@@ -401,8 +479,9 @@ pub enum Fetched {
     Mem(BTreeMap<String, Option<String>>),
 }
 
-/// Fetches the source's pages into `<cache>/web/<name>` (or, for reference, into memory).
-pub fn fetch(src: &Table, cache: &Path) -> Result<Fetched, String> {
+/// Fetches the source's pages into `<cache>/web/<name>` (or, for reference, into memory). `judge` decides on the
+/// borderline papers of `[source.papers]` (none: they are left out).
+pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>) -> Result<Fetched, String> {
     let name = s(src, "name").unwrap_or("web");
     let dir = cache.join("web").join(name);
     let pages = dir.join("pages");
@@ -487,15 +566,24 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<Fetched, String> {
             Some("hf-daily") => {
                 let (papers, borderline) = hf_daily(&get, t, chrono::Local::now().date_naive());
                 log(&format!(
-                    "{name}: {} paper(s) at or above take{}",
+                    "{name}: {} paper(s) at or above take, {} between consider and take",
                     papers.len(),
-                    if borderline > 0 {
-                        format!(", {borderline} between consider and take left out (no judge yet)")
-                    } else {
-                        String::new()
-                    }
+                    borderline.len()
                 ));
                 urls.extend(papers);
+                let jt = t.get("judge").and_then(toml::Value::as_table);
+                match (judge, jt) {
+                    (Some(j), Some(jt)) if !borderline.is_empty() => {
+                        let take = jt.get("take").and_then(toml::Value::as_integer).unwrap_or(7);
+                        let max = jt.get("max").and_then(toml::Value::as_integer).unwrap_or(20).max(0) as usize;
+                        urls.extend(judge_papers(j, &borderline, &dir.join("judged.json"), take, max, name));
+                    }
+                    _ if !borderline.is_empty() => log(&format!(
+                        "{name}: no judge: the {} borderline paper(s) left out",
+                        borderline.len()
+                    )),
+                    _ => {}
+                }
             }
             other => log(&format!("{name}: papers from {other:?} is not known (hf-daily)")),
         }
@@ -816,7 +904,31 @@ mod tests {
         let (pages, borderline) = hf_daily(&get, &t, chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap());
         // 12-06: 60 taken, 25 borderline; 12-05: 80 and 50 taken
         assert_eq!(pages.len(), 3);
-        assert_eq!(borderline, 1);
+        assert_eq!(borderline.len(), 1);
+        assert_eq!(borderline[0].id, "2612.0062");
+        // the judge: judged once, kept; at most max per run
+        struct Fixed(std::cell::Cell<usize>);
+        impl crate::judge::Judge for Fixed {
+            fn judge(&self, title: &str, _: &str) -> Result<crate::judge::Verdict, String> {
+                self.0.set(self.0.get() + 1);
+                let score = if title == "B" { 8 } else { 3 };
+                Ok(crate::judge::Verdict {
+                    score,
+                    genre: "g".into(),
+                    weight: "high".into(),
+                    reason: "r".into(),
+                })
+            }
+        }
+        let d = std::env::temp_dir().join(format!("kurag-judge-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = Fixed(std::cell::Cell::new(0));
+        let taken = judge_papers(&f, &borderline, &d.join("judged.json"), 7, 20, "t");
+        assert_eq!(taken.len(), 1);
+        assert!(taken[0].meta.contains(&("judge_score".into(), "8".into())));
+        judge_papers(&f, &borderline, &d.join("judged.json"), 7, 20, "t");
+        assert_eq!(f.0.get(), 1); // kept, not asked again
+        std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(pages[0].url, "https://arxiv.org/html/2612.0061");
         assert_eq!(pages[0].alt.as_deref(), Some("https://arxiv.org/abs/2612.0061"));
         assert!(pages[0].meta.contains(&("title".into(), "\"A 'quoted' title\"".into())));
