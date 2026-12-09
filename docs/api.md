@@ -224,6 +224,11 @@ the screen). Answers as `GET /sources`, which also gives `roots` (each with `fro
 `screen_roots` (those added on the screen, which kurag-sync lays over its file's) and `places` (what kurag-sync can
 see, as it sent them in `PUT /sources`).
 
+A source as TOML (only behind the page's login): `GET /ui/sources/<name>/toml` gives `{"toml"}`, the source as a
+`[[source]]` block as the screen shows it; `PUT` with `{"toml"}` (one `[[source]]` block, or its keys alone; `name`
+cannot change) keeps the keys that differ from the file's as the changes to that source, a file's key left out as
+`null`, and answers as `GET /sources` (422 with the parser's message and position when it does not parse).
+
 Roots on the screen (only behind the page's login): `POST /ui/roots` `{"path", "wall"}` adds one (`wall` a name of
 `walls` or null), `DELETE /ui/roots` `{"path"}` removes one added there; both answer as `GET /sources`, or 422 with
 why: not under a place, under a root already, a folder holding a walled root without its wall, an unknown wall, or
