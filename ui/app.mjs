@@ -73,6 +73,12 @@ const MSG = {
     colChecked: "Last checked", colReadAt: "Last read", colNewest: "Newest file", colOldest: "Oldest file", colEmpty: "No text", colFailedN: "Failed",
     noFresh: "No file reports yet (kurag-sync sends them after each full run).",
     jobsRunning: (n) => `jobs running ${n}`, jobsSilent: (n) => `${n} silent`, tileJobs: "jobs running",
+    colLast: "Last run", colNext: "Next run", nextNow: "now", queuedN: (n) => `queued ${n}`, offSched: "off", noSched: "no schedule",
+    workerAlive: (m, t) => `kurag-sync work is running${m ? ` on ${m}` : ""} (last word ${t}).`,
+    workerDead: (t) => `kurag-sync work is not running (last word ${t}): schedules and “Run now” wait until it is back.`,
+    workerNone: "kurag-sync work has never run: only outside timers (run --due) keep the sources fresh, and “Run now” waits.",
+    runNow: "Run now", runMinutes: "minutes at most (empty: the source's own limit)", runQueued: "Queued: kurag-sync work takes it within a minute.",
+    runHelp: "Runs this source once, now (kurag-sync work takes it within a minute and reports it as a job, started by screen).",
     jobsHelp: "Jobs report to the server as they go (kurag-sync run and extract); the expected end comes from the rate of the last reports. Updated every 5 seconds.",
   },
   ja: {
@@ -135,6 +141,12 @@ const MSG = {
     colChecked: "最後に確かめた", colReadAt: "最後に読んだ", colNewest: "一番新しいファイル", colOldest: "一番古いファイル", colEmpty: "文字なし", colFailedN: "失敗",
     noFresh: "まだファイルの報告がありません（kurag-sync が全部を読む run のたびに送ります）。",
     jobsRunning: (n) => `動いている仕事 ${n}`, jobsSilent: (n) => `応答なし ${n}`, tileJobs: "動いている仕事",
+    colLast: "前回", colNext: "次回", nextNow: "今", queuedN: (n) => `待ち ${n}`, offSched: "止め", noSched: "予定なし",
+    workerAlive: (m, t) => `kurag-sync work が動いています${m ? `（${m}）` : ""}。最後の連絡: ${t}。`,
+    workerDead: (t) => `kurag-sync work が止まっています（最後の連絡: ${t}）。予定と「今すぐ取り込む」は、戻るまで待ちます。`,
+    workerNone: "kurag-sync work はまだ一度も動いていません。外の timer（run --due）だけが取り込みを回し、「今すぐ取り込む」は待ちます。",
+    runNow: "今すぐ取り込む", runMinutes: "最大の分（空: 情報源の上限のまま）", runQueued: "待ちに入れました。kurag-sync work が 1 分以内に取ります。",
+    runHelp: "この情報源を 1 回だけ、今取り込みます（kurag-sync work が 1 分以内に取り、仕事として出します。誰が = screen）。",
     jobsHelp: "仕事は進みながらサーバーに報告します（kurag-sync の run と extract）。終わる見込みは、最近の報告の速さから出します。5 秒ごとに更新。",
   },
 };
@@ -417,6 +429,13 @@ function Files({ name, report, counts, s, save }) {
     ${d.files.length < d.total ? html`<p><button onClick=${() => load(d.files.length)}>${t("more")}</button></p>` : null}`;
 }
 
+function Worker({ w }) {
+  if (!w) return html`<p class="help warn">${t("workerNone")}</p>`;
+  return html`<p class=${"help" + (w.alive ? "" : " warn")}>${w.alive ? t("workerAlive", w.machine, when(w.at)) : t("workerDead", when(w.at))}</p>`;
+}
+const nextText = (sc) => !sc ? "—" : sc.off ? t("offSched") : sc.next === null || sc.next === undefined ? t("noSched")
+  : sc.next <= Date.now() / 1000 + 60 ? t("nextNow") : when(sc.next);
+
 function Sources({ src, onSrc }) {
   const [name, setName] = useState(""), [type, setType] = useState("dir"), [err, setErr] = useState(null);
   const list = src.sources.filter(s => inScope(s.wall));
@@ -429,13 +448,16 @@ function Sources({ src, onSrc }) {
   return html`
     <p class="help">${t("srcHelp")}</p>
     <p class="help">${src.base_at ? t("baseAt", when(src.base_at)) : html`<span class="warn">${t("noBase")}</span>`}</p>
+    <${Worker} w=${src.worker} />
     ${list.length ? html`<div class="scroll"><table>
       <thead><tr><th>${t("colName")}</th><th>${t("colType")}</th><th>${t("colKind")}</th><th>${t("colLabel")}</th>
-        <th>${t("colSchedule")}</th><th>${t("colShelf")}</th><th>${t("colEnabled")}</th><th>${t("colFiles")}</th><th>${t("colChanged")}</th></tr></thead>
+        <th>${t("colSchedule")}</th><th>${t("colLast")}</th><th>${t("colNext")}</th><th>${t("colShelf")}</th><th>${t("colEnabled")}</th><th>${t("colFiles")}</th><th>${t("colChanged")}</th></tr></thead>
       <tbody>${list.map(s => html`<tr class=${s.values.enabled === false ? "off" : ""}>
         <td><a href=${"#/sources/" + encodeURIComponent(s.name)}>${s.name}</a>${s.wall ? html` <span class="chip">${t("wall")} ${s.wall}</span>` : null}</td>
         <td>${show(s.values.type)}</td><td>${show(s.values.kind)}</td><td class="wrap">${show(s.values.label)}</td>
-        <td>${schedule(s.values)}</td><td>${shelf(s.values)}</td>
+        <td>${schedule(s.values)}</td><td>${when((s.schedule || {}).last)}</td>
+        <td>${nextText(s.schedule)}${(s.schedule || {}).queued ? html` <span class="chip on">${t("queuedN", s.schedule.queued)}</span>` : null}</td>
+        <td>${shelf(s.values)}</td>
         <td>${s.values.enabled === false ? t("no") : t("yes")}</td>
         <td><${FileCounts} files=${s.files} /></td>
         <td>${!s.in_toml ? html`<span class="chip on">${t("addedHere")}</span>` : s.changed ? html`<span class="chip on">${t("onScreen")}</span>` : null}</td>
@@ -481,6 +503,7 @@ function KeyRow({ k, over, save }) {
 
 function Source({ src, name, onSrc }) {
   const [err, setErr] = useState(null), [nk, setNk] = useState(""), [nv, setNv] = useState(""), [pick, setPick] = useState(false);
+  const [mins, setMins] = useState(""), [queued, setQueued] = useState(false);
   const s = src.sources.find(x => x.name === name);
   if (!s || !inScope(s.wall)) return html`<p class="empty">${t("notFound")}</p><p><a href="#/sources">${t("back")}</a></p>`;
   const over = src.overrides[name] || {};
@@ -506,6 +529,15 @@ function Source({ src, name, onSrc }) {
     <h2>${name} ${s.wall ? html`<span class="chip">${t("wall")} ${s.wall}</span>` : null}
       ${!s.in_toml ? html` <span class="chip on">${t("addedHere")}</span>` : s.changed ? html` <span class="chip on">${t("onScreen")}</span>` : null}</h2>
     ${s.at ? html`<p class="help">${t("lastChange", when(s.at))}</p>` : null}
+    <p class="help">${t("colLast")}: ${when((s.schedule || {}).last)} · ${t("colNext")}: ${nextText(s.schedule)}</p>
+    <${Worker} w=${src.worker} />
+    <p class="help">${t("runHelp")}</p>
+    <form class="row-form" onSubmit=${e => { e.preventDefault();
+      send("POST", "ui/sources/" + encodeURIComponent(name) + "/run", mins ? { minutes: parseFloat(mins) } : {})
+        .then(v => { onSrc(v); setQueued(true); }, x => setErr(x.message)); }}>
+      <input type="number" min="1" step="1" placeholder=${t("runMinutes")} value=${mins} onInput=${e => setMins(e.target.value)} style="width:16em" />
+      <button>${t("runNow")}</button>${queued ? html`<span class="muted">${t("runQueued")}</span>` : null}
+    </form>
     ${err ? html`<p class="warn">${err}</p>` : null}
     <div class="scroll"><table class="keys">
       <thead><tr><th>${t("colKey")}</th><th>${t("colValue")}</th><th>${t("colToml")}</th><th>${t("colFrom")}</th><th></th></tr></thead>

@@ -59,6 +59,10 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
                 put(crate::http::source_override).delete(crate::http::source_reset),
             )
             .route("/ui/sources/{name}/files", get(crate::http::source_files))
+            .route(
+                "/ui/sources/{name}/run",
+                axum::routing::post(crate::http::source_run_ui),
+            )
             .route("/ui/folders", get(crate::http::folders_view))
             .route("/ui/jobs", get(crate::http::jobs_list))
             .route("/ui/freshness", get(crate::http::freshness))

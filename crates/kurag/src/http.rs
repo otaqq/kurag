@@ -23,6 +23,7 @@ pub struct App {
     pub embed: Embedder,
     pub sources: crate::sources::Sources,
     pub jobs: crate::jobs::Jobs,
+    pub schedule: crate::schedule::Schedule,
 }
 
 type S = State<Arc<App>>;
@@ -107,9 +108,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/jobs", get(jobs_list).post(job_start))
         .route("/jobs/{id}", patch(job_update))
         .route("/freshness", get(freshness))
+        .route("/sources/{name}/run", post(source_run_api))
+        .route("/work/take", post(work_take))
+        .route("/schedule", get(schedule_view).put(schedule_report))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     #[allow(unused_mut)]
-    let mut routes = Router::new().route("/health", get(health)).merge(api);
+    let mut routes = Router::new()
+        .route("/health", get(health))
+        .route("/hooks/forgejo", post(hook_forgejo))
+        .merge(api);
     #[cfg(feature = "ui")]
     if let Some(ui) = crate::ui::router(app.clone()) {
         routes = routes.merge(ui);
@@ -117,16 +124,131 @@ pub fn router(app: Arc<App>) -> Router {
     routes.with_state(app)
 }
 
+/// The sources view with the schedule (last and next run, queued requests, the worker) per source.
+fn sources_full(app: &App) -> Result<Value, ApiError> {
+    let mut v = app.sources.view()?;
+    let sched = app.schedule.view()?;
+    if let Some(list) = v["sources"].as_array_mut() {
+        for s in list {
+            let name = s["name"].as_str().unwrap_or("").to_string();
+            s["schedule"] = sched["sources"].get(&name).cloned().unwrap_or(json!({}));
+        }
+    }
+    v["worker"] = sched["worker"].clone();
+    Ok(v)
+}
+
+/// A source's name, if the sources (the file and the screen's changes) have it.
+fn known_source(app: &App, name: &str) -> Result<(), ApiError> {
+    let v = app.sources.view()?;
+    let found = v["sources"].as_array().into_iter().flatten().any(|s| s["name"] == name);
+    if found {
+        Ok(())
+    } else {
+        Err(not_found(format!("no source {name}")))
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+pub(crate) struct RunBody {
+    minutes: Option<f64>,
+}
+
+/// Run one source once, now: queued for kurag-sync `work` (it takes it within a minute).
+async fn source_run_api(State(app): S, Path(name): Path<String>, body: Option<Json<RunBody>>) -> Answer<Value> {
+    let minutes = body.and_then(|b| b.0.minutes);
+    blocking(move || {
+        known_source(&app, &name)?;
+        let queued = app.schedule.request(&name, "api", minutes.filter(|m| *m > 0.0))?;
+        Ok(Json(json!({"queued": queued})))
+    })
+    .await
+}
+
+/// The same from the screen (its login), started by "screen".
+pub(crate) async fn source_run_ui(
+    State(app): S,
+    Path(name): Path<String>,
+    body: Option<Json<RunBody>>,
+) -> Answer<Value> {
+    let minutes = body.and_then(|b| b.0.minutes);
+    blocking(move || {
+        known_source(&app, &name)?;
+        app.schedule.request(&name, "screen", minutes.filter(|m| *m > 0.0))?;
+        Ok(Json(sources_full(&app)?))
+    })
+    .await
+}
+
+/// kurag-sync `work` takes the waiting requests.
+async fn work_take(State(app): S) -> Answer<Value> {
+    blocking(move || Ok(Json(json!({"requests": app.schedule.take()?})))).await
+}
+
+async fn schedule_view(State(app): S) -> Answer<Value> {
+    blocking(move || Ok(Json(app.schedule.view()?))).await
+}
+
+/// kurag-sync `work` reports the last and next run of every source, every minute.
+async fn schedule_report(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        app.schedule.set(&body).map_err(unprocessable)?;
+        Ok(Json(json!({"ok": true})))
+    })
+    .await
+}
+
+/// A push webhook from Forgejo, Gitea or GitHub, signed with HOOK_SECRET (HMAC-SHA256 of the body): the git
+/// sources whose url is the pushed repository are queued to run now. 404 without HOOK_SECRET.
+async fn hook_forgejo(State(app): S, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+    let Some(secret) = app.cfg.hook_secret.clone() else {
+        return not_found("no hooks (HOOK_SECRET is not set)".into()).into_response();
+    };
+    let sig = ["x-forgejo-signature", "x-gitea-signature", "x-hub-signature-256"]
+        .iter()
+        .find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()))
+        .map(|s| s.trim_start_matches("sha256=").to_lowercase())
+        .unwrap_or_default();
+    let want: String = crate::schedule::hmac_sha256(secret.as_bytes(), &body)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if !same(sig.as_bytes(), want.as_bytes()) {
+        return ApiError::Status(StatusCode::UNAUTHORIZED, "bad signature".into()).into_response();
+    }
+    let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
+        return ApiError::Status(StatusCode::BAD_REQUEST, "not JSON".into()).into_response();
+    };
+    let urls = crate::schedule::hook_urls(&payload);
+    let result = blocking(move || {
+        let v = app.sources.view()?;
+        let mut queued = Vec::new();
+        for s in v["sources"].as_array().into_iter().flatten() {
+            let vals = &s["values"];
+            let git = vals["type"] == "git" && vals["enabled"] != false;
+            let url = vals["url"].as_str().map(crate::schedule::plain_url);
+            if git && url.is_some_and(|u| urls.contains(&u)) {
+                let name = s["name"].as_str().unwrap_or("").to_string();
+                app.schedule.request(&name, "hook", None)?;
+                queued.push(name);
+            }
+        }
+        Ok(Json(json!({"queued": queued})))
+    })
+    .await;
+    result.into_response()
+}
+
 /// Every source: the TOML kurag-sync sent, the changes made on the screen, and the two laid over each other.
 pub(crate) async fn sources_view(State(app): S) -> Answer<Value> {
-    blocking(move || Ok(Json(app.sources.view()?))).await
+    blocking(move || Ok(Json(sources_full(&app)?))).await
 }
 
 /// kurag-sync's sources (its TOML, as JSON); answers with the view, so it gets the screen's changes in one call.
 async fn sources_base(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
     blocking(move || {
         app.sources.set_base(&body).map_err(unprocessable)?;
-        Ok(Json(app.sources.view()?))
+        Ok(Json(sources_full(&app)?))
     })
     .await
 }
@@ -135,7 +257,7 @@ async fn sources_base(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
 pub(crate) async fn source_override(State(app): S, Path(name): Path<String>, Json(body): Json<Value>) -> Answer<Value> {
     blocking(move || {
         app.sources.set_override(&name, &body).map_err(unprocessable)?;
-        Ok(Json(app.sources.view()?))
+        Ok(Json(sources_full(&app)?))
     })
     .await
 }
@@ -144,7 +266,7 @@ pub(crate) async fn source_override(State(app): S, Path(name): Path<String>, Jso
 pub(crate) async fn source_reset(State(app): S, Path(name): Path<String>) -> Answer<Value> {
     blocking(move || {
         app.sources.set_override(&name, &json!({})).map_err(unprocessable)?;
-        Ok(Json(app.sources.view()?))
+        Ok(Json(sources_full(&app)?))
     })
     .await
 }

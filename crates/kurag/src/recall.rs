@@ -88,6 +88,7 @@ pub async fn run(path: &Path, data: &Path) -> Result<(), String> {
         edge_min: 0.0,
         ui_user: String::new(),
         ui_password: None,
+        hook_secret: None,
         vector_backend: String::new(),
         vector_url: None,
         graph_backend: String::new(),

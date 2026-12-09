@@ -104,6 +104,17 @@ impl Sources {
         })
     }
 
+    /// Limits the given source (or every source) to `minutes` in this run (its max_minutes), for a short try.
+    pub fn limit_minutes(&mut self, only: Option<&str>, minutes: f64) {
+        if let Some(Toml::Array(list)) = self.cfg.get_mut("source") {
+            for src in list.iter_mut().filter_map(Toml::as_table_mut) {
+                if only.is_none_or(|o| s(src, "name") == Some(o)) {
+                    src.insert("max_minutes".into(), Toml::Float(minutes));
+                }
+            }
+        }
+    }
+
     pub fn list(&self) -> Vec<&Table> {
         self.cfg
             .get("source")
@@ -601,6 +612,17 @@ impl Rag {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default())
+    }
+
+    /// The run requests waiting on the server ("run once now", webhooks): `[{"source", "by", "minutes"}]`.
+    pub fn take_work(&self) -> Result<Vec<Value>, Fail> {
+        let v = self.call("/work/take", Some(&json!({})))?;
+        Ok(v["requests"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// The last and next run of every source, for the screen; also says this worker is alive.
+    pub fn report_schedule(&self, body: &Value) -> Result<(), Fail> {
+        self.put("/schedule", body).map(|_| ())
     }
 
     /// The folders under the roots (`PUT /folders`), for the screen to offer.
@@ -1235,55 +1257,104 @@ fn cron_hour(expr: &str, t: &chrono::DateTime<chrono::Local>) -> bool {
     cron_field(hour, t.hour() as i64, 0, 23) && cron_field(month, t.month() as i64, 1, 12) && dayok
 }
 
+fn local(t: f64) -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::from_timestamp(t as i64, 0)
+        .map(|d| d.with_timezone(&chrono::Local))
+        .unwrap_or_else(chrono::Local::now)
+}
+
+/// A source's schedule: its own (cron / every / at), else its kind's ([kinds.<kind>]); empty: never due.
+fn schedule_of(src: &Table, kinds: Option<&Table>) -> Table {
+    let own: Table = ["cron", "every", "at"]
+        .iter()
+        .filter_map(|k| src.get(*k).map(|v| (k.to_string(), v.clone())))
+        .collect();
+    if !own.is_empty() {
+        return own;
+    }
+    s(src, "kind")
+        .and_then(|k| kinds.and_then(|t| t.get(k)).and_then(Toml::as_table))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Whether a source is due at now_s, given when it last ran (0: never).
+fn is_due(sched: &Table, last: f64, now_s: f64) -> bool {
+    let t = local(now_s);
+    if let Some(cron) = sched.get("cron").and_then(Toml::as_str) {
+        return cron_hour(cron, &t) && now_s - last >= 3000.0;
+    }
+    let Some(every) = sched.get("every").and_then(Toml::as_str) else {
+        return false;
+    };
+    if let Some(at) = sched.get("at") {
+        use chrono::Timelike;
+        let at = at
+            .as_str()
+            .and_then(|x| x.parse::<u32>().ok())
+            .or_else(|| at.as_integer().map(|i| i as u32));
+        if at != Some(t.hour()) {
+            return false;
+        }
+    }
+    // 10 minutes of slack: an hourly source run at 10:15:40 is due again at 11:15:05
+    interval(every).is_some_and(|iv| now_s - last >= iv - 600.0)
+}
+
 /// Names of the sources whose time has come. Schedule: the source's own (cron / every / at), else its kind's
-/// ([kinds.<kind>]); a source without one is never due. Meant to be called once an hour.
+/// ([kinds.<kind>]); a source without one is never due. Meant to be called once an hour, or every minute by `work`
+/// (a cron hour is taken once: not again within 50 minutes).
 pub fn due(src_cfg: &Sources, paths: &Paths, now_s: f64) -> Vec<String> {
     let runs = load_json(&paths.runs_file());
-    let t = chrono::DateTime::from_timestamp(now_s as i64, 0)
-        .map(|d| d.with_timezone(&chrono::Local))
-        .unwrap_or_else(chrono::Local::now);
     let kinds = crate::config::table(&src_cfg.cfg, "kinds");
     let mut names = Vec::new();
     for src in src_cfg.list() {
         if !TYPES.contains(&s(src, "type").unwrap_or("")) {
             continue;
         }
-        let own: Table = ["cron", "every", "at"]
-            .iter()
-            .filter_map(|k| src.get(*k).map(|v| (k.to_string(), v.clone())))
-            .collect();
-        let sched = if !own.is_empty() {
-            own
-        } else {
-            s(src, "kind")
-                .and_then(|k| kinds.and_then(|t| t.get(k)).and_then(Toml::as_table))
-                .cloned()
-                .unwrap_or_default()
-        };
         let name = s(src, "name").unwrap_or("").to_string();
         let last = runs.get(&name).and_then(Value::as_f64).unwrap_or(0.0);
-        if let Some(cron) = sched.get("cron").and_then(Toml::as_str) {
-            if cron_hour(cron, &t) && now_s - last >= 3000.0 {
-                names.push(name);
-            }
-        } else if let Some(every) = sched.get("every").and_then(Toml::as_str) {
-            use chrono::Timelike;
-            if let Some(at) = sched.get("at") {
-                let at = at
-                    .as_str()
-                    .and_then(|x| x.parse::<u32>().ok())
-                    .or_else(|| at.as_integer().map(|i| i as u32));
-                if at != Some(t.hour()) {
-                    continue;
-                }
-            }
-            // 10 minutes of slack: an hourly source run at 10:15:40 is due again at 11:15:05
-            if interval(every).is_some_and(|iv| now_s - last >= iv - 600.0) {
-                names.push(name);
-            }
+        if is_due(&schedule_of(src, kinds), last, now_s) {
+            names.push(name);
         }
     }
     names
+}
+
+/// Per source, when it last ran and when it is due next (checked hour by hour, up to 400 days ahead; null: no
+/// schedule, or turned off): `{name: {"last", "next"}}`, for the screen.
+pub fn schedule(src_cfg: &Sources, paths: &Paths, now_s: f64) -> Value {
+    let runs = load_json(&paths.runs_file());
+    let kinds = crate::config::table(&src_cfg.cfg, "kinds");
+    let mut out = Map::new();
+    for src in src_cfg.list() {
+        if !TYPES.contains(&s(src, "type").unwrap_or("")) {
+            continue;
+        }
+        let name = s(src, "name").unwrap_or("").to_string();
+        let last = runs.get(&name).and_then(Value::as_f64).unwrap_or(0.0);
+        let sched = schedule_of(src, kinds);
+        let next = if sched.is_empty() {
+            None
+        } else if is_due(&sched, last, now_s) {
+            Some(now_s)
+        } else {
+            // the start of each coming hour (an every source: from its interval on), the first that is due
+            let hour = (now_s / 3600.0).floor() * 3600.0;
+            (1..=400 * 24)
+                .map(|h| hour + h as f64 * 3600.0)
+                .find(|t| is_due(&sched, last, *t + 59.0 * 60.0))
+                .map(|t| match sched.get("every").and_then(Toml::as_str).and_then(interval) {
+                    Some(iv) if sched.get("at").is_none() => (last + iv - 600.0).max(now_s),
+                    _ => t,
+                })
+        };
+        out.insert(name, json!({"last": (last > 0.0).then_some(last), "next": next}));
+    }
+    for name in &src_cfg.disabled {
+        out.insert(name.clone(), json!({"last": runs.get(name), "next": null, "off": true}));
+    }
+    Value::Object(out)
 }
 
 /// Record when the run started, not when it ended: a run from 05:15 that ends at 06:06 must not count as the 06
@@ -1501,6 +1572,33 @@ mod tests {
         assert_eq!(bad, 1);
         assert!(origins[&key("alg/a.pdf")].1.contains("screen"));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn schedule_next_and_due() {
+        let every: Table = "every = \"1h\"".parse().unwrap();
+        assert!(is_due(&every, 0.0, 10_000.0));
+        assert!(!is_due(&every, 10_000.0, 10_000.0 + 2000.0));
+        assert!(is_due(&every, 10_000.0, 10_000.0 + 3000.0)); // 10 minutes of slack
+        let cron: Table = "cron = \"0 3 * * *\"".parse().unwrap();
+        // the next due time of a daily source is at most a day away, and at a 03 o'clock local hour
+        let d = tmp("sched");
+        let cfg: Table = "[[source]]\nname = \"a\"\ntype = \"dir\"\ncron = \"0 3 * * *\"\n[[source]]\nname = \"b\"\ntype = \"dir\"\n\
+                          [[source]]\nname = \"c\"\ntype = \"dir\"\nenabled = false\nevery = \"1h\"\n"
+            .parse()
+            .unwrap();
+        let src = Sources::new(cfg).unwrap();
+        let paths = Paths::new(&d);
+        let now_s = 1_796_784_000.0;
+        let v = schedule(&src, &paths, now_s);
+        let next = v["a"]["next"].as_f64().unwrap();
+        assert!(next >= now_s && next <= now_s + 86400.0);
+        use chrono::Timelike;
+        assert!(next == now_s || local(next).hour() == 3);
+        assert!(is_due(&cron, 0.0, next + 60.0));
+        assert!(v["b"]["next"].is_null()); // no schedule
+        assert_eq!(v["c"]["off"], true);
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # kurag — HTTP API (version 1)
 
-Every route but `/health` (and the graph view under `/ui`, which has its own login) needs the header
+Every route but `/health`, `/hooks/forgejo` (signed instead) and the browser view under `/ui` (its own login) needs
+the header
 `X-API-Key: <API_KEY>`. Bodies are JSON (`Content-Type: application/json`). How the scores are made is in
 [search.md](search.md); the settings are in [configuration.md](configuration.md).
 
@@ -29,6 +30,10 @@ Every route but `/health` (and the graph view under `/ui`, which has its own log
 | `PATCH /jobs/<id>` | its progress and its end |
 | `GET /jobs` | running jobs and the newest ended ones, with rate and expected end |
 | `GET /freshness` | per namespace: files, when last checked and read, the dates of its files |
+| `POST /sources/<name>/run` | queue one run of a source now (taken by `kurag-sync work`) |
+| `POST /work/take` | `kurag-sync work` takes the queued runs |
+| `PUT /schedule`, `GET /schedule` | `kurag-sync work` reports each source's last and next run; read them |
+| `POST /hooks/forgejo` | a push webhook (no API key: signed with `HOOK_SECRET`) queues the git sources of that repository |
 
 ## Namespaces and ids
 
@@ -254,6 +259,28 @@ second over the last 10 reports), `eta` (the expected end, from that rate) and `
 `GET /freshness`: `{"namespaces": [{"namespace", "files", "seen_at", "read_at", "oldest", "newest", "empty",
 "failed"}]}` from the file reports (`PUT /sources/<name>/files`, whose files may carry `mtime`): when kurag-sync last
 saw and last read a file of the namespace, and the oldest and newest modification time of its files.
+
+## Schedule
+
+Whether a source is due is decided by kurag-sync (configuration.md, "The schedule"); the server keeps the queue of
+runs asked for and what `kurag-sync work` last reported.
+
+`POST /sources/<name>/run`, body `{"minutes": 3}` or none: queue one run (404 for a source neither the file nor the
+screen has). A run already waiting for that source is not doubled. Answer: `{"queued": true}`.
+
+`POST /work/take` (`kurag-sync work`, every minute): `{"requests": [{"source", "by", "minutes", "at"}]}`, the waiting
+runs, now taken. `by` is `api`, `screen` or `hook`.
+
+`PUT /schedule` (`kurag-sync work`, every minute): `{"machine": "host", "sources": {"docs": {"last": 1796784000.0,
+"next": 1796787600.0}, "off": {"last": null, "next": null, "off": true}}}`. `GET /schedule`: `{"worker": {"machine",
+"at", "alive"} | null, "sources": {name: {"last", "next", "queued"}}}`; the worker is alive while it reported in the
+last 3 minutes. `GET /sources` gives each source's `schedule` and the `worker` too.
+
+`POST /hooks/forgejo`, no API key: a push webhook of Forgejo, Gitea or GitHub, its body signed with `HOOK_SECRET`
+(HMAC-SHA256, hex, in `X-Forgejo-Signature`, `X-Gitea-Signature` or `X-Hub-Signature-256: sha256=...`). Every git
+source (not turned off) whose `url` is the repository's clone or web URL (compared without `.git`, `/` and case) is
+queued, started by `hook`. Answer: `{"queued": ["docs-repo"]}`; 401 for a bad signature, 404 without
+`HOOK_SECRET`.
 
 ## Errors
 

@@ -35,11 +35,18 @@ VECTOR_BACKEND=txtai VECTOR_URL=http://txtai:9670 \
 | `KURAG_API_KEY`, `EMBED_URL` | (required) | the server's `API_KEY` and `EMBED_URL` |
 | `EMBED_MODEL`, `EMBED_API_KEY` | empty | passed on |
 | `VECTOR_BACKEND`, `VECTOR_URL`, `GRAPH_BACKEND`, `GRAPH_URL` | `memory`, -, `sqlite`, - | the backends; the services are `http://txtai:9670` and `http://helixdb:8080` |
-| `KURAG_UI_USER`, `KURAG_UI_PASSWORD` | empty | the graph view's login |
+| `KURAG_UI_USER`, `KURAG_UI_PASSWORD` | empty | the browser view's login |
+| `KURAG_HOOK_SECRET` | empty | the secret push webhooks are signed with (`POST /hooks/forgejo`); empty: no hooks |
+| `KURAG_SYNC_DIR`, `TZ` | `./sync`, `UTC` | the `sync` profile: the folder with `sources.toml`, `.env` and kurag-sync's state; the time zone of cron schedules |
 | `KURAG_VERSION`, `HELIXDB_VERSION` | `latest`, `v0.0.13` | image tags |
 | `KURAG_PORT` | 9650 | published port |
 
-The profiles `txtai` and `helixdb` only start the services; kurag uses them when the backend variables say so. Data
+The profiles `txtai` and `helixdb` only start the services; kurag uses them when the backend variables say so. The
+profile `sync` runs `kurag-sync work` (configuration.md, "The schedule") from the image's target `sync` (Debian slim
+with poppler-utils, poppler-data, git and time zones, 334 MB; built from source, not published): its `sources.toml`
+sets `[rag] url = "http://kurag:9650"`, and every folder the sources read is mounted at the path the file names,
+read-only. Automounted network folders (systemd automount, autofs) need the mount propagation `:ro,rslave`, so a
+folder mounted on the host after the container started shows inside. Data
 is in the named volumes `kurag-data`, `txtai-data` and `helixdb-data`. `--build` builds from source instead of
 pulling. An embedding API on the Docker host is reached as `host.docker.internal`.
 

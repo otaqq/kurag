@@ -7,6 +7,8 @@
 # Optional engines (README.md, "Settings"), each a profile:
 #   txtai:   vector index in txtai's ANN (faiss)  -> --profile txtai   and VECTOR_BACKEND=txtai
 #   helixdb: vector index or graphs in HelixDB    -> --profile helixdb and VECTOR_BACKEND=helixdb or GRAPH_BACKEND=helixdb
+#   sync:    kurag-sync work, resident: runs the sources on their schedule and when asked (built from source;
+#            put sources.toml with [rag] url = "http://kurag:9650" and .env in ./sync, mount the folders it reads)
 # Without them, kurag keeps everything in its own data folder (SQLite and an in-memory vector index).
 name: kurag
 
@@ -31,6 +33,8 @@ services:
       GRAPH_URL: ${GRAPH_URL:-}
       UI_USER: ${KURAG_UI_USER:-}
       UI_PASSWORD: ${KURAG_UI_PASSWORD:-}
+      # push webhooks (POST /hooks/forgejo) are signed with it; empty: no hooks
+      HOOK_SECRET: ${KURAG_HOOK_SECRET:-}
     volumes:
       - kurag-data:/data
     restart: unless-stopped
@@ -55,6 +59,25 @@ services:
       HELIX_DATA_DIR: /var/lib/helix
     volumes:
       - helixdb-data:/var/lib/helix
+    restart: unless-stopped
+
+  sync:
+    profiles: [sync]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: sync
+    image: kurag-sync:local
+    command: ["--config", "sources.toml", "--data", ".", "--env-file", ".env", "work"]
+    working_dir: /sync
+    environment:
+      TZ: ${TZ:-UTC}  # a cron schedule is in this time zone
+    volumes:
+      - ${KURAG_SYNC_DIR:-./sync}:/sync  # sources.toml, .env, and kurag-sync's state and caches
+      # the folders the sources read, at the paths the sources file names, read-only, e.g.:
+      # - /srv/docs:/srv/docs:ro
+    depends_on:
+      - kurag
     restart: unless-stopped
 
 volumes:

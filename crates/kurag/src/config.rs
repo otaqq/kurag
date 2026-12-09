@@ -35,6 +35,8 @@ pub struct Config {
     pub ui_user: String,
     #[cfg_attr(not(feature = "ui"), allow(dead_code))]
     pub ui_password: Option<String>,
+    /// `HOOK_SECRET`: the secret push webhooks are signed with (`POST /hooks/forgejo`); without it there is no hook
+    pub hook_secret: Option<String>,
 }
 
 pub(crate) fn var(name: &str) -> Option<String> {
@@ -69,6 +71,7 @@ impl Config {
             graph_url: var("GRAPH_URL"),
             ui_user: var("UI_USER").unwrap_or_default(),
             ui_password: var("UI_PASSWORD"),
+            hook_secret: var("HOOK_SECRET").filter(|s| !s.is_empty()),
         })
     }
 }

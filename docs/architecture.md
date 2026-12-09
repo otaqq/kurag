@@ -385,6 +385,28 @@ bases in use), the 10 newest ended jobs, and how fresh each namespace is (from t
 read, the oldest and newest file by modification time, files with no text or failed). Scope hides jobs whose
 namespace or source is behind another wall.
 
+### Schedule
+
+```mermaid
+sequenceDiagram
+  participant W as kurag-sync work (every minute)
+  participant K as kurag (server.db)
+  participant U as screen, API, webhook
+  U->>K: POST /ui/sources/<name>/run, /sources/<name>/run, /hooks/forgejo (signed)
+  W->>K: PUT /sources (file) -> the screen's changes
+  W->>W: due? (cron / every / at, runs.json)
+  W->>K: POST /work/take -> queued runs
+  W->>K: PUT /schedule (last, next per source; alive)
+  W->>K: jobs and file reports of each run (by schedule / screen / api / hook)
+```
+
+The decision what is due stays in kurag-sync (the code `run --due` always had), so an outside timer and the resident
+`work` agree, and the server needs no time zone; the server only keeps the queue and shows what `work` reported.
+`work` is one process looping: a failed round is logged and the next starts a minute later; a run in progress when
+the process stops is cut off like any run (state is saved every batch, the rest goes in next time). Requests are
+taken once; a request that fails is not retried by the queue (the schedule, or a new request, runs it again).
+Webhook signatures are checked with HMAC-SHA256 written over sha2 (RFC 4231 test vector in the tests).
+
 ## Layout
 
 Same layout as other Rust services by the same author:

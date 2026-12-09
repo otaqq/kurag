@@ -21,6 +21,7 @@ The server is set up by environment variables; the sync client by a TOML file of
 | `GRAPH_BACKEND` | `sqlite` | `sqlite` or `helixdb`: where similarity edges and the knowledge graph are walked |
 | `GRAPH_URL` | none | the HelixDB server, for that backend |
 | `UI_USER`, `UI_PASSWORD` | none | the graph view at `/ui` (Basic login); no `/ui` without a password |
+| `HOOK_SECRET` | none | the secret push webhooks are signed with (`POST /hooks/forgejo`); no hooks without it |
 
 Every namespace must use the same embedding model: hits of several namespaces are merged by cosine, and the
 dimensions of the first vectors stored fix those of the namespace. Changing the model means sending everything again
@@ -64,7 +65,8 @@ about 20 s to become active).
 
 ```
 kurag-sync [--config sources.toml] [--data DIR] [--env-file FILE] [--by NAME] COMMAND
-  run [--source NAME] [--kind KIND] [--namespace NS] [--due] [--dry-run]
+  run [--source NAME] [--kind KIND] [--namespace NS] [--due] [--minutes M] [--dry-run]
+  work
   status
   shelves [--source NAME] [--files]
   text --file PATH
@@ -80,8 +82,30 @@ kurag-sync [--config sources.toml] [--data DIR] [--env-file FILE] [--by NAME] CO
   the machine's host name and, for an extraction, the API bases in use. Dry runs report nothing.
 - `run --namespace NS`: only files going to `NS` or below it; what is gone is then deleted only there.
 - `run --due`: only sources whose schedule has come (below); meant to run once an hour (systemd timer, cron).
+- `run --minutes M`: stop each source after M minutes (its `max_minutes` for this run): a short try now; what is not
+  reached goes in on the next run.
+- `work`: resident; every minute it runs what is due and what the server was asked to run ("The schedule", below).
 - `status`: parts and chunks in the state, chunks per namespace on the server. `shelves`: which namespace each
   folder of a shelf source goes to, and which setting decided it. `text`: the text kurag-sync reads from a file.
+
+### The schedule
+
+Each source's schedule is `cron` (5 fields, local time, hour by hour: a matching hour runs once), `every` (`30m`,
+`1h`, `1d`, with 10 minutes of slack) and `at` (an hour of the day for `every`), its own or its kind's
+(`[kinds.<kind>]`); the screen can change them like any key. kurag-sync decides what is due, from the sources file
+with the screen's changes and the start of each source's last run without errors (`state/runs.json`). Two ways to
+run it:
+
+- `kurag-sync run --due` from an outside timer once an hour (systemd timer, cron, a Kubernetes CronJob);
+- `kurag-sync work`, resident: every minute it reads the sources file and the screen's changes again, runs what is
+  due (the job says `schedule`), takes the requests waiting on the server and runs them (`screen`, `api` or
+  `hook`), and reports each source's last and next run, which also tells the screen that the worker is alive.
+  Folders are listed only when it runs something. Runs wait for each other through the same lock as `run`, so a
+  timer and `work` can overlap safely.
+
+"Run now" on a source's page, `POST /sources/<name>/run` (with `minutes` for a short try) and push webhooks queue a
+run; only `work` takes the queue. A webhook from Forgejo, Gitea or GitHub (`POST /hooks/forgejo`, signed with
+`HOOK_SECRET`) queues every git source whose `url` is the pushed repository (clone or web URL, without `.git`).
 
 ### Sources on the screen
 

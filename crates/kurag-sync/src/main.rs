@@ -3,6 +3,8 @@
 //!
 //!   kurag-sync [--config sources.toml] [--data DIR] [--env-file .env] run [--source NAME] [--kind KIND]
 //!              [--namespace NAMESPACE] [--due] [--dry-run]       send what changed (sync.rs)
+//!   kurag-sync ... work                                          resident: runs what is due, and what the server
+//!                                                                  was asked to run (screen, API, webhooks)
 //!   kurag-sync ... status                                        parts tracked here, chunks per namespace there
 //!   kurag-sync ... shelves [--source NAME] [--files]              which namespace each folder goes to, and why
 //!   kurag-sync text --file PATH                                   the text run reads from a file (no cache)
@@ -35,14 +37,15 @@ use std::sync::Arc;
 use extract::{Bases, JsonMode, Llm, Model, Rag, Settings, log};
 
 const USAGE: &str = "usage: kurag-sync [--config FILE] [--data DIR] [--env-file FILE] [--by NAME] COMMAND
-  run [--source NAME] [--kind KIND] [--namespace NAMESPACE] [--due] [--dry-run]
+  run [--source NAME] [--kind KIND] [--namespace NAMESPACE] [--due] [--minutes M] [--dry-run]
+  work                       resident: every minute, run what is due and what was asked for on the screen
   status
   shelves [--source NAME] [--files]
   text --file PATH
   extract --namespace NAMESPACE [--model M] [--api-base URL ... | --api-bases-file FILE] [--json-mode schema|object|none]
           [--api-key-env VAR] [--parallel N] [--minutes M] [--limit N] [--dry-run]";
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Args {
     config: Option<PathBuf>,
     data: Option<PathBuf>,
@@ -138,6 +141,7 @@ fn main() {
                 2
             }
         },
+        Some("work") => work_command(a),
         Some(cmd @ ("run" | "status" | "shelves")) => {
             let cmd = cmd.to_string();
             sync_command(&cmd, a)
@@ -202,12 +206,7 @@ fn setup(a: &Args, cmd: &str) -> Result<Setup, String> {
     {
         log(&format!("folders under the roots not sent: {e}"));
     }
-    let data = a.data.clone().unwrap_or_else(|| {
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"));
-        base.join("kurag-sync")
-    });
+    let data = a.data.clone().unwrap_or_else(default_data);
     Ok(Setup {
         sources: sync::Sources::new(cfg)?,
         env,
@@ -225,6 +224,12 @@ fn sync_command(cmd: &str, a: Args) -> i32 {
             return 2;
         }
     };
+    let mut s = s;
+    if cmd == "run"
+        && let Some(m) = a.minutes
+    {
+        s.sources.limit_minutes(a.source.as_deref(), m);
+    }
     if let Some(src) = a.source.as_deref()
         && s.sources.disabled.iter().any(|d| d == src)
     {
@@ -326,6 +331,86 @@ fn sync_command(cmd: &str, a: Args) -> i32 {
             1
         }
     }
+}
+
+/// Resident: every minute, read the sources file with the screen's changes again, report the schedule (last and
+/// next run per source), and run what is due (as `run --due`, by "schedule") and what was asked for on the server
+/// ("run once now" from the screen or the API, push webhooks; each by whoever asked). A failed round is logged and
+/// the next one comes a minute later. Runs wait for each other through the same lock as `run`.
+fn work_command(a: Args) -> i32 {
+    log("work: every minute, run what is due and what the server was asked to run");
+    loop {
+        if let Err(e) = work_once(&a) {
+            log(&format!("work: {e}"));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+
+fn work_once(a: &Args) -> Result<(), String> {
+    let config_path = a.config.clone().unwrap_or_else(|| PathBuf::from("sources.toml"));
+    let mut cfg = config::load(&config_path)?;
+    let env_file = a.env_file.clone().unwrap_or_else(|| config_path.with_file_name(".env"));
+    let mut env = config::load_env(&env_file);
+    env.extend(std::env::vars());
+    let rag_cfg = config::table(&cfg, "rag");
+    let url = config::string(rag_cfg, "url").ok_or("[rag] url is missing")?;
+    let key_env = config::string(rag_cfg, "api_key_env").unwrap_or_else(|| "RAG_API_KEY".into());
+    let rag = sync::Rag::new(&url, env.get(&key_env).map_or("", String::as_str));
+    let fail = |e: sync::Fail| match e {
+        sync::Fail::Http(e) | sync::Fail::Net(e) => e,
+    };
+    let over = rag.sources(&config::sources_json(&cfg)).map_err(fail)?;
+    config::apply_screen(&mut cfg, &over)?;
+    let sources = sync::Sources::new(cfg)?;
+    let data = a.data.clone().unwrap_or_else(default_data);
+    let paths = sync::Paths::new(&data);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let due = sync::due(&sources, &paths, now);
+    let requests = rag.take_work().map_err(fail)?;
+    let machine = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let report = |at: f64| {
+        rag.report_schedule(
+            &serde_json::json!({"machine": machine.trim(), "sources": sync::schedule(&sources, &paths, at)}),
+        )
+        .map_err(fail)
+    };
+    report(now)?;
+    let ran = !due.is_empty() || !requests.is_empty();
+    if !due.is_empty() {
+        let mut r = a.clone();
+        r.due = true;
+        r.by = Some("schedule".into());
+        sync_command("run", r);
+    }
+    for q in requests {
+        let Some(name) = q["source"].as_str() else { continue };
+        log(&format!("work: {name}, asked by {}", q["by"].as_str().unwrap_or("?")));
+        let mut r = a.clone();
+        r.source = Some(name.to_string());
+        r.by = q["by"].as_str().map(String::from);
+        r.minutes = q["minutes"].as_f64();
+        sync_command("run", r);
+    }
+    // the runs moved the last and next times (the sources file is the one read above)
+    if ran {
+        let after = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(now);
+        report(after)?;
+    }
+    Ok(())
+}
+
+fn default_data() -> PathBuf {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"));
+    base.join("kurag-sync")
 }
 
 fn extract_command(a: Args) -> i32 {

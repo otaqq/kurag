@@ -38,6 +38,18 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s CMD ["/usr/local/bin
 # API_KEY and EMBED_URL are required (README.md, "Settings")
 ENTRYPOINT ["/usr/local/bin/kurag"]
 
+# kurag-sync with what it calls: pdftotext (poppler-utils, poppler-data for Japanese and other CJK fonts' tables),
+# git, CA certificates and time zones (a cron schedule is in local time: set TZ). For `kurag-sync work` (resident)
+# beside the server; the folders it reads are mounted at the paths of the sources file. Build:
+#   docker build -f docker/Dockerfile --target sync -t kurag-sync .
+FROM debian:13-slim AS sync
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils poppler-data git ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /usr/local/bin/kurag-sync /usr/local/bin/
+# git keeps its settings under HOME; the user is set by the one who runs it (the owner of the state folder)
+ENV HOME=/tmp
+ENTRYPOINT ["/usr/local/bin/kurag-sync"]
+
 # Published images (.github/workflows/release.yml): the release binaries, built natively per architecture and put in
 # bin/<arch>/ beforehand, so the multi-arch image needs no emulation and holds the same files as the release.
 FROM runtime AS release
