@@ -807,7 +807,7 @@ function App() {
   else if (r.name === "home") body = html`<${Home} ns=${ns} jobs=${jobs} walls=${walls} src=${s.src} />`;
   else if (r.name === "jobs") body = html`<p class="help">${t("jobsHelp")}</p><${JobTables} jobs=${jobs} walls=${walls} src=${s.src} recentMax=${200} />`;
   else if (r.name === "namespaces") body = html`<${Namespaces} ns=${ns} />`;
-  else if (r.name === "addsrc") body = html`<${AddSource} kind=${r.id} src=${s.src} ns=${ns} onSrc=${setSrc} />`;
+  else if (r.name === "addsrc") body = html`<${AddSource} key=${r.id} kind=${r.id} src=${s.src} ns=${ns} onSrc=${setSrc} />`;
   else if (r.name === "sources") body = r.id ? html`<${Source} src=${s.src} name=${r.id} onSrc=${setSrc} />` : html`<${Sources} src=${s.src} onSrc=${setSrc} />`;
   else body = html`<p class="empty">${t("notYet")}</p>`;
   return html`

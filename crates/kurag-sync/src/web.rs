@@ -76,12 +76,13 @@ pub fn urls_in(text: &str) -> Vec<String> {
     out
 }
 
-fn unescape(x: &str) -> String {
+pub fn unescape(x: &str) -> String {
     x.replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&#x27;", "'")
 }
 
 /// The text of every `<tag>...</tag>` (CDATA unwrapped), in order.

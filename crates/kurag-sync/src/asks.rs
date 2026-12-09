@@ -172,7 +172,7 @@ pub fn look(url: &str) -> Result<Value, String> {
             let low = body.to_lowercase();
             let a = low.find(&t.to_lowercase()).unwrap_or(0) + t.len();
             if let Some(b) = low[a..].find("</title>") {
-                out["title"] = json!(body[a..a + b].trim().replace("&amp;", "&"));
+                out["title"] = json!(web::unescape(body[a..a + b].trim()));
             }
         }
         // the feeds the page names
