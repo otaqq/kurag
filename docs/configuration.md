@@ -108,7 +108,7 @@ source and the files, failed and empty first. The header's scope hides the sourc
 once) and by kurag-sync (which keeps the file's value and logs why). Without `roots` no folder can be set on the
 screen. On `run` and `shelves` (not `status`) kurag-sync lists the folders under every root, with the number of
 files directly in each, and sends them (`PUT /folders`); folders starting with `.`, `@` or `#` (git, Synology's
-`@eaDir`, `#recycle`) are left out, and the list stops at 8 levels and 20,000 folders. Listing walks the folders
+`@eaDir`, `#recycle`) are left out, and the list stops at 32 levels and 20,000 folders (symbolic links are not followed). Listing walks the folders
 on every run, so keep roots to the folders sources read: a NAS share of 3,184 folders took 8 s, one of 23,569
 folders 222 s (a single measurement each, over NFS). The page's "Choose a folder" offers, per source type: use as
 `path` (dir, shelves), add to `path` (dir), map to a namespace (shelf: `map`), the namespace of this folder (shelf,

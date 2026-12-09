@@ -8,8 +8,9 @@ use std::path::{Component, Path};
 use serde_json::{Value, json};
 use toml::{Table, Value as Toml};
 
-/// Folders deeper than this under a root are not listed
-const DEPTH: usize = 8;
+/// Folders deeper than this under a root are not listed (symbolic links are not followed; the count below is the
+/// real limit)
+const DEPTH: usize = 32;
 /// At most this many folders over all roots
 const MAX_FOLDERS: usize = 20_000;
 
