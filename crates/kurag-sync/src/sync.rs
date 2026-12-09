@@ -903,6 +903,9 @@ pub fn run(
             json!({"source": name, "namespace": s(src, "namespace").or(a.under), "unit": "files"}),
         );
         // a web source keeps Markdown (extracted pages), PDFs and texts
+        // a web source with fetch = "reference": its pages' texts, in memory (web.rs)
+        let mut mem: Option<BTreeMap<String, Option<String>>> = None;
+        let mut mem_files: Option<BTreeMap<String, PathBuf>> = None;
         let include = if typ == "web" {
             strings(src, "include", &["**/*.md", "**/*.pdf", "**/*.txt"])
         } else {
@@ -924,7 +927,12 @@ pub fn run(
                 };
                 let roots: Vec<PathBuf> = if typ == "web" {
                     match crate::web::fetch(src, &paths.cache) {
-                        Ok(p) => vec![p],
+                        Ok(crate::web::Fetched::Dir(p)) => vec![p],
+                        Ok(crate::web::Fetched::Mem(pages)) => {
+                            mem_files = Some(pages.keys().map(|r| (r.clone(), PathBuf::from(r))).collect());
+                            mem = Some(pages);
+                            vec![]
+                        }
                         Err(e) => {
                             job.end("failed", json!({"message": e}));
                             return Err(e);
@@ -962,7 +970,9 @@ pub fn run(
                     }
                     roots
                 };
-                let files = if roots.len() > 1 {
+                let files = if let Some(f) = mem_files.take() {
+                    f
+                } else if roots.len() > 1 {
                     // several paths: ids start with the folder name
                     let mut f = BTreeMap::new();
                     for r in &roots {
@@ -1086,44 +1096,62 @@ pub fn run(
                 break;
             }
             let ns = ns_of(rel).unwrap_or_default();
-            let Ok(meta) = std::fs::metadata(path) else {
-                errors += 1;
-                log(&format!("{}: cannot be read", path.display()));
-                if reporting {
-                    report.push(json!({"path": rel, "namespace": ns, "status": "failed", "reason": "cannot be read"}));
+            // a reference web source: the text came with the fetch, nothing on disk; an unchanged page keeps its parts
+            let (text, mtime) = if let Some(m) = &mem {
+                match m.get(rel) {
+                    Some(Some(t)) => (t.clone(), now()),
+                    _ => {
+                        let parts = parts_by_file.get(rel).cloned().unwrap_or_default();
+                        if reporting {
+                            report.push(file_report(rel, &ns, parts.len(), false, now()));
+                        }
+                        seen.extend(parts);
+                        continue;
+                    }
                 }
-                continue;
-            };
-            let mtime_ns = {
-                use std::os::unix::fs::MetadataExt;
-                meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128
-            };
-            let stamp = json!([meta.len(), mtime_ns as i64, ns, settings]);
-            let fkey = format!("{prefix}{rel}");
-            if file_stamps.get(&fkey) == Some(&stamp) {
-                // unchanged since it was last sent: not even opened
-                let parts = parts_by_file.get(rel).cloned().unwrap_or_default();
-                if reporting {
-                    report.push(file_report(rel, &ns, parts.len(), false, mtime_ns as f64 / 1e9));
+            } else {
+                let Ok(meta) = std::fs::metadata(path) else {
+                    errors += 1;
+                    log(&format!("{}: cannot be read", path.display()));
+                    if reporting {
+                        report.push(
+                            json!({"path": rel, "namespace": ns, "status": "failed", "reason": "cannot be read"}),
+                        );
+                    }
+                    continue;
+                };
+                let mtime_ns = {
+                    use std::os::unix::fs::MetadataExt;
+                    meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128
+                };
+                let stamp = json!([meta.len(), mtime_ns as i64, ns, settings]);
+                let fkey = format!("{prefix}{rel}");
+                if file_stamps.get(&fkey) == Some(&stamp) {
+                    // unchanged since it was last sent: not even opened
+                    let parts = parts_by_file.get(rel).cloned().unwrap_or_default();
+                    if reporting {
+                        report.push(file_report(rel, &ns, parts.len(), false, mtime_ns as f64 / 1e9));
+                    }
+                    seen.extend(parts);
+                    stamps.insert(fkey, stamp);
+                    continue;
                 }
-                seen.extend(parts);
+                let Some(text) = read_text(path, &paths.cache) else {
+                    errors += 1;
+                    if reporting {
+                        report.push(json!({"path": rel, "namespace": ns, "status": "failed", "opened": true,
+                            "reason": "could not be read (kurag-sync's log says why)"}));
+                    }
+                    seen.extend(parts_by_file.get(rel).cloned().unwrap_or_default());
+                    continue;
+                };
                 stamps.insert(fkey, stamp);
-                continue;
-            }
-            let Some(text) = read_text(path, &paths.cache) else {
-                errors += 1;
-                if reporting {
-                    report.push(json!({"path": rel, "namespace": ns, "status": "failed", "opened": true,
-                        "reason": "could not be read (kurag-sync's log says why)"}));
-                }
-                seen.extend(parts_by_file.get(rel).cloned().unwrap_or_default());
-                continue;
+                (text, mtime_ns as f64 / 1e9)
             };
-            stamps.insert(fkey, stamp);
             let file_parts = parts_of(rel, &text, words, &label);
             if reporting {
                 let n = if text.trim().is_empty() { 0 } else { file_parts.len() };
-                report.push(file_report(rel, &ns, n, true, mtime_ns as f64 / 1e9));
+                report.push(file_report(rel, &ns, n, true, mtime));
             }
             for (part, ptext) in file_parts {
                 let key = format!("{prefix}{part}");

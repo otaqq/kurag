@@ -12,7 +12,8 @@
 //! HTML, stdout Markdown; the page's URL in `KURAG_URL`; default trafilatura's CLI); its front matter keeps the URL
 //! and drops what changes on every run. A failed fetch or an empty extraction keeps the last good file. A page that
 //! answers 404 / 410 three runs in a row, or that the lists no longer name, is removed with `on_gone = "delete"`,
-//! kept with `on_gone = "keep"` (default).
+//! kept with `on_gone = "keep"` (default). With `fetch = "reference"` nothing of the pages stays on disk: the texts go
+//! from memory to the server, and only the fetch state is kept (`Fetched::Mem`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -392,12 +393,38 @@ fn run_extract(cmd: &str, html: &[u8], url: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Fetches the source's pages into `<cache>/web/<name>` and returns that folder.
-pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
+/// What a fetch gives: the folder of the copies (`fetch = "download"`, default), or, for `fetch = "reference"`, each
+/// page's file name with its new text, or None when it did not change (or could not be fetched, or is kept): nothing
+/// of the pages is left on disk, only the fetch state (URL, ETag, Last-Modified, the text's hash).
+pub enum Fetched {
+    Dir(PathBuf),
+    Mem(BTreeMap<String, Option<String>>),
+}
+
+/// Fetches the source's pages into `<cache>/web/<name>` (or, for reference, into memory).
+pub fn fetch(src: &Table, cache: &Path) -> Result<Fetched, String> {
     let name = s(src, "name").unwrap_or("web");
     let dir = cache.join("web").join(name);
     let pages = dir.join("pages");
-    std::fs::create_dir_all(&pages).map_err(|e| format!("{}: {e}", pages.display()))?;
+    let reference = match s(src, "fetch").unwrap_or("download") {
+        "download" => false,
+        "reference" => true,
+        other => return Err(format!("{name}: fetch is download or reference, not {other}")),
+    };
+    let mut mem: BTreeMap<String, Option<String>> = BTreeMap::new();
+    if reference {
+        // copies of an earlier download are not needed any more: their texts are in the server
+        if pages.exists() {
+            std::fs::remove_dir_all(&pages).map_err(|e| format!("{}: {e}", pages.display()))?;
+            log(&format!(
+                "{name}: fetch = reference: the copies in {} removed",
+                pages.display()
+            ));
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    } else {
+        std::fs::create_dir_all(&pages).map_err(|e| format!("{}: {e}", pages.display()))?;
+    }
     let state_path = dir.join("state.json");
     let mut state: Map<String, Value> = std::fs::read_to_string(&state_path)
         .ok()
@@ -636,7 +663,32 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
         let rel = rel_path(parsed.as_str(), ext);
         let file = pages.join(&rel);
         let sha = sha256_hex(&String::from_utf8_lossy(&bytes));
-        if entry.get("sha").and_then(Value::as_str) != Some(sha.as_str()) || !file.exists() {
+        let changed = entry.get("sha").and_then(Value::as_str) != Some(sha.as_str());
+        if reference {
+            if changed {
+                // the text in memory: a PDF only for as long as pdftotext reads it
+                let text = if ext == ".pdf" {
+                    let tmp = dir.join("reading.pdf");
+                    std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
+                    let t = crate::read::fresh_text(&tmp);
+                    let _ = std::fs::remove_file(&tmp);
+                    match t {
+                        Some(t) => t,
+                        None => {
+                            failed += 1;
+                            log(&format!("{name}: {url}: the PDF gave no text"));
+                            continue;
+                        }
+                    }
+                } else {
+                    String::from_utf8_lossy(&bytes).into_owned()
+                };
+                mem.insert(rel.clone(), Some(text));
+                fetched += 1;
+            } else {
+                same += 1;
+            }
+        } else if changed || !file.exists() {
             if let Some(p) = file.parent() {
                 std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
             }
@@ -687,10 +739,22 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
             )
         }
     ));
+    if reference {
+        // pages not fetched anew this run (unchanged, failed, kept): their parts stay as they are
+        for v in state.values() {
+            if let Some(f) = v.get("file").and_then(Value::as_str) {
+                mem.entry(f.to_string()).or_insert(None);
+            }
+        }
+    }
     let sorted: BTreeMap<&String, &Value> = state.iter().collect();
     std::fs::write(&state_path, serde_json::to_string_pretty(&sorted).unwrap_or_default())
         .map_err(|e| format!("{}: {e}", state_path.display()))?;
-    Ok(pages)
+    Ok(if reference {
+        Fetched::Mem(mem)
+    } else {
+        Fetched::Dir(pages)
+    })
 }
 
 #[cfg(test)]

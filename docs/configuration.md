@@ -230,6 +230,7 @@ consider = 20                                  # upvotes at least (below take): 
 interval = 1.0                                 # seconds between requests to one host (default 1; robots' Crawl-delay wins if longer)
 extract = "trafilatura --output-format markdown --formatting --with-metadata --no-comments"   # the default
 on_gone = "keep"                               # keep (default) or delete: pages that answer 404 / 410 three runs in a row, or that the lists no longer name
+fetch = "download"                             # download (default): keep a copy of each page; reference: keep only the knowledge (below)
 ```
 
 `[source.papers]` adds papers: each paper of Hugging Face Daily Papers on those days with at least `take` upvotes is
@@ -250,8 +251,16 @@ intact on Japanese technical pages where others broke them (measured on 12 pages
 `url:` and drops what changes on every fetch, so the page's URL and title are in the first chunk and an unchanged
 page stays unchanged. PDFs and plain text are kept as they are and read as other files. A failed fetch, an error of
 the command or an empty extraction keeps the last good copy. Relative links of a feed (some Atom feeds write `/post/`) are taken against the feed's URL. When a feed or a sitemap cannot be read in a run, the pages it named before are not taken as no longer named (`on_gone = "delete"` waits for a run that read every list). The pages are fetched in a dry run too (nothing is
-sent). Following links (crawling), pages that need JavaScript (a renderer) and keeping the knowledge without a copy
-("reference") are not built yet.
+sent). **`fetch = "reference"`** keeps no copy of the pages: each page is fetched, made Markdown and chunked in memory
+and sent to the server, and only the fetch state stays on disk (URL, ETag, Last-Modified, the hash of the text, in
+`cache/web/<name>/state.json`); a PDF is on disk only while pdftotext reads it. The knowledge is the server's
+(chunks, vectors, the knowledge graph); search results point to the page's URL (the front matter). Any source can
+switch either way: switching to reference removes the copies and sends nothing again (the texts' hashes are the
+same). The price: a page that changed is fetched again, a change of the chunk format cannot re-read unchanged pages
+(delete `state.json` to fetch everything again), and a page gone from the web cannot be read again. Use it where the
+data is large and the copy is not worth the disk (stock data, a large crawl).
+
+Following links (crawling) and pages that need JavaScript (a renderer) are not built yet.
 
 ### `<name>.local.toml`
 
