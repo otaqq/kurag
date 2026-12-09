@@ -63,7 +63,10 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
                 "/ui/sources/{name}/run",
                 axum::routing::post(crate::http::source_run_ui),
             )
-            .route("/ui/folders", get(crate::http::folders_view))
+            .route(
+                "/ui/roots",
+                axum::routing::post(crate::http::root_add).delete(crate::http::root_remove),
+            )
             .route("/ui/asks", axum::routing::post(crate::http::ask_ui))
             .route("/ui/asks/{id}", get(crate::http::asked_ui))
             .route("/ui/jobs", get(crate::http::jobs_list))

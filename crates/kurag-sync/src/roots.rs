@@ -1,18 +1,21 @@
-//! Allowed roots (`roots` at the top of the sources file): the folders under which the screen may point a source.
-//! A root is a path, or a table `{path = "...", wall = "..."}` whose folders are shown only under that wall's scope.
-//! kurag-sync sends the folders under every root to the server (`PUT /folders`) so the screen can offer
-//! them, and refuses a path the screen set outside every root.
+//! Allowed roots: the folders under which the screen may point a source. They come from `roots` at the top of the
+//! sources file and from the screen (kept by the server). A root is a path, or a table `{path = "...", wall = "..."}`
+//! whose folders are shown only under that wall's scope.
+//!
+//! Places: what kurag-sync can see, under which the screen may add roots: `places` in the sources file, or else the
+//! mount points of this machine or container (`/proc/self/mountinfo`), without the system's own. kurag-sync sends
+//! them with the sources, takes a screen root only under a place, and refuses a path the screen set outside every
+//! root. The screen opens folders one level at a time (the `folders` ask, [`list`]).
 
 use std::path::{Component, Path};
 
 use serde_json::{Value, json};
 use toml::{Table, Value as Toml};
 
-/// Folders deeper than this under a root are not listed (symbolic links are not followed; the count below is the
-/// real limit)
-const DEPTH: usize = 32;
-/// At most this many folders over all roots
-const MAX_FOLDERS: usize = 20_000;
+/// Folders listed at most in one folder (the count is of all)
+const MAX_LISTED: usize = 2_000;
+/// Mount points that are the system's, not data (and everything under them)
+const SYSTEM: [&str; 9] = ["/proc", "/sys", "/dev", "/run", "/etc", "/boot", "/tmp", "/var", "/usr"];
 
 pub struct Root {
     pub path: String,
@@ -85,59 +88,136 @@ fn hidden(name: &str) -> bool {
     name.starts_with('.') || name.starts_with('@') || name.starts_with('#')
 }
 
-/// The folders under every root, as `{"roots": [{"path", "wall", "dirs": [[rel, files], ...], "truncated"}]}`:
-/// folders only, with the number of files directly in each; hidden ones (`.`, `@`, `#`) left out.
-pub fn folders(roots: &[Root]) -> Value {
-    let mut left = MAX_FOLDERS;
-    let mut out = Vec::new();
-    for r in roots {
-        let mut dirs: Vec<Value> = Vec::new();
-        let mut truncated = false;
-        let mut error = None;
-        // depth-first, sorted, so the list reads as a tree
-        let mut stack: Vec<(std::path::PathBuf, String, usize)> = vec![(r.path.clone().into(), String::new(), 0)];
-        while let Some((dir, rel, depth)) = stack.pop() {
-            let rd = match std::fs::read_dir(&dir) {
-                Ok(rd) => rd,
-                Err(e) => {
-                    if rel.is_empty() {
-                        error = Some(e.to_string());
-                    }
-                    continue;
-                }
-            };
-            let (mut subs, mut files) = (Vec::new(), 0usize);
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                match e.file_type() {
-                    Ok(t) if t.is_dir() && !hidden(&name) => subs.push(name),
-                    Ok(t) if t.is_file() && !hidden(&name) => files += 1,
-                    _ => {}
-                }
-            }
-            dirs.push(json!([rel, files]));
-            if left == 0 {
-                truncated = true;
-                break;
-            }
-            left -= 1;
-            if depth >= DEPTH {
-                truncated |= !subs.is_empty();
-                continue;
-            }
-            subs.sort();
-            for name in subs.into_iter().rev() {
-                let child = if rel.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{rel}/{name}")
-                };
-                stack.push((dir.join(&name), child, depth + 1));
-            }
+/// Lays the roots added on the screen (`[{"path", "wall"}]`) over the file's: only those under a place, not
+/// already roots; the rest is logged and left out.
+pub fn lay_screen(cfg: &mut Table, screen: &[Value]) {
+    let places = places(cfg);
+    let mut all = match cfg.get("roots") {
+        Some(Toml::Array(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    let have: Vec<String> = roots(cfg).into_iter().map(|r| r.path).collect();
+    for r in screen {
+        let Some(path) = r["path"].as_str() else { continue };
+        if !under(
+            path,
+            &places
+                .iter()
+                .map(|p| Root {
+                    path: p.clone(),
+                    wall: None,
+                })
+                .collect::<Vec<_>>(),
+        ) {
+            crate::extract::log(&format!(
+                "screen: root {path} is not under a place kurag-sync can see; left out"
+            ));
+            continue;
         }
-        out.push(json!({"path": r.path, "wall": r.wall, "dirs": dirs, "truncated": truncated, "error": error}));
+        if have.iter().any(|h| h == path) {
+            continue;
+        }
+        let mut t = Table::new();
+        t.insert("path".into(), Toml::String(path.to_string()));
+        if let Some(w) = r["wall"].as_str() {
+            t.insert("wall".into(), Toml::String(w.to_string()));
+        }
+        all.push(Toml::Table(t));
     }
-    json!({"roots": out})
+    cfg.insert("roots".into(), Toml::Array(all));
+}
+
+/// What kurag-sync can see: `places` of the sources file, or else the mount points (see the module).
+pub fn places(cfg: &Table) -> Vec<String> {
+    if let Some(Toml::Array(a)) = cfg.get("places") {
+        return a
+            .iter()
+            .filter_map(Toml::as_str)
+            .map(|p| if p.len() > 1 { p.trim_end_matches('/') } else { p }.to_string())
+            .collect();
+    }
+    std::fs::read_to_string("/proc/self/mountinfo")
+        .map(|t| mount_points(&t).into_iter().filter(|p| Path::new(p).is_dir()).collect())
+        .unwrap_or_default()
+}
+
+/// The data mount points of a mountinfo text: not `/` nor the system's, sorted, one per path.
+fn mount_points(info: &str) -> Vec<String> {
+    let mut out: Vec<String> = info
+        .lines()
+        .filter_map(|l| l.split(' ').nth(4))
+        .map(unescape)
+        .filter(|p| p != "/" && !SYSTEM.iter().any(|s| p == s || p.starts_with(&format!("{s}/"))))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// mountinfo writes space, tab, newline and backslash as `\ooo`.
+fn unescape(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && i + 4 <= b.len()
+            && let Ok(n) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 4]).unwrap_or("x"), 8)
+        {
+            out.push(n);
+            i += 4;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The folders right inside one folder, for the screen's tree: `{"path", "dirs": [[name, files, has folders]],
+/// "files", "truncated"}`; hidden ones (`.`, `@`, `#`) left out. Only under a place or a root.
+pub fn list(path: &str, cfg: &Table) -> Result<Value, String> {
+    let mut allowed: Vec<Root> = places(cfg).into_iter().map(|p| Root { path: p, wall: None }).collect();
+    allowed.extend(roots(cfg));
+    if !under(path, &allowed) {
+        return Err(format!("{path} is not under a place or a root"));
+    }
+    let path = if path.len() > 1 {
+        path.trim_end_matches('/')
+    } else {
+        path
+    };
+    let rd = std::fs::read_dir(path).map_err(|e| format!("{path}: {e}"))?;
+    let (mut subs, mut files) = (Vec::new(), 0usize);
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        match e.file_type() {
+            Ok(t) if t.is_dir() && !hidden(&name) => subs.push(name),
+            Ok(t) if t.is_file() && !hidden(&name) => files += 1,
+            _ => {}
+        }
+    }
+    subs.sort();
+    let truncated = subs.len() > MAX_LISTED;
+    let dirs: Vec<Value> = subs
+        .into_iter()
+        .take(MAX_LISTED)
+        .map(|name| {
+            let (mut n, mut inner) = (0usize, false);
+            if let Ok(rd) = std::fs::read_dir(Path::new(path).join(&name)) {
+                for e in rd.flatten() {
+                    let hid = hidden(&e.file_name().to_string_lossy());
+                    match e.file_type() {
+                        Ok(t) if t.is_dir() && !hid => inner = true,
+                        Ok(t) if t.is_file() && !hid => n += 1,
+                        _ => {}
+                    }
+                }
+            }
+            json!([name, n, inner])
+        })
+        .collect();
+    Ok(json!({"path": path, "dirs": dirs, "files": files, "truncated": truncated}))
 }
 
 #[cfg(test)]
@@ -166,12 +246,23 @@ mod tests {
         }
         std::fs::write(dir.join("a/one.md"), "x").unwrap();
         std::fs::write(dir.join("a/b/two.md"), "x").unwrap();
-        let v = folders(&[Root {
-            path: dir.to_string_lossy().into(),
-            wall: None,
-        }]);
-        assert_eq!(v["roots"][0]["dirs"], json!([["", 0], ["a", 1], ["a/b", 1], ["c", 0]]));
-        assert_eq!(v["roots"][0]["truncated"], false);
+        let d = dir.to_string_lossy().to_string();
+        let mut cfg: Table = format!("places = [\"{d}/\"]").parse().unwrap();
+        assert_eq!(places(&cfg), std::slice::from_ref(&d));
+        let v = list(&d, &cfg).unwrap();
+        assert_eq!(v["dirs"], json!([["a", 1, true], ["c", 0, false]]));
+        assert_eq!(list(&format!("{d}/a"), &cfg).unwrap()["files"], 1);
+        assert!(list("/etc", &cfg).is_err());
+        // screen roots: only under a place
+        lay_screen(
+            &mut cfg,
+            &[json!({"path": format!("{d}/a"), "wall": "p"}), json!({"path": "/etc"})],
+        );
+        let r = roots(&cfg);
+        assert_eq!((r.len(), r[0].wall.as_deref()), (1, Some("p")));
+        let info = "22 1 0:1 / / rw - ext4 x rw\n23 22 0:2 / /proc rw - proc p rw\n\
+            24 22 0:3 / /data/a\\040b rw - nfs n rw\n25 22 0:4 / /data rw - nfs n rw\n26 22 0:5 / /data rw - nfs n rw\n";
+        assert_eq!(mount_points(info), ["/data", "/data/a b"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

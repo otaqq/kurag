@@ -607,12 +607,16 @@ impl Rag {
     }
 
     /// Sends the sources of the file (`PUT /sources`) and gets back the screen's changes to them.
-    pub fn sources(&self, body: &Value) -> Result<Map<String, Value>, Fail> {
+    /// Sends the file's sources; gets back the screen's changes and the roots added there.
+    pub fn sources(&self, body: &Value) -> Result<(Map<String, Value>, Vec<Value>), Fail> {
         let v = self.put("/sources", body)?;
-        Ok(v.get("overrides")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default())
+        Ok((
+            v.get("overrides")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
+            v["screen_roots"].as_array().cloned().unwrap_or_default(),
+        ))
     }
 
     /// The run requests waiting on the server ("run once now", webhooks): `[{"source", "by", "minutes"}]`.
@@ -621,10 +625,14 @@ impl Rag {
         Ok(v["requests"].as_array().cloned().unwrap_or_default())
     }
 
-    /// The asks from the screen waiting on the server: `[{"id", "kind", ...}]`.
-    pub fn take_asks(&self) -> Result<Vec<Value>, Fail> {
+    /// The asks from the screen waiting on the server (`[{"id", "kind", ...}]`; the server waits a while for one),
+    /// and the roots added on the screen.
+    pub fn take_asks(&self) -> Result<(Vec<Value>, Vec<Value>), Fail> {
         let v = self.call("/asks/take", Some(&json!({})))?;
-        Ok(v["asks"].as_array().cloned().unwrap_or_default())
+        Ok((
+            v["asks"].as_array().cloned().unwrap_or_default(),
+            v["roots"].as_array().cloned().unwrap_or_default(),
+        ))
     }
 
     /// The answer to one ask.
@@ -635,11 +643,6 @@ impl Rag {
     /// The last and next run of every source, for the screen; also says this worker is alive.
     pub fn report_schedule(&self, body: &Value) -> Result<(), Fail> {
         self.put("/schedule", body).map(|_| ())
-    }
-
-    /// The folders under the roots (`PUT /folders`), for the screen to offer.
-    pub fn report_folders(&self, body: &Value) -> Result<(), Fail> {
-        self.put("/folders", body).map(|_| ())
     }
 
     /// What one source's files gave in this run (`PUT /sources/<name>/files`), for the screen.

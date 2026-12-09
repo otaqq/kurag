@@ -146,22 +146,38 @@ no text (mostly scans, which need OCR), failed, or skipped (in no namespace fold
 source and the files, failed and empty first. The header's scope hides the sources and namespaces behind a wall
 (`walls`) unless that wall is picked. This hides only: one login sees every scope.
 
-**Folders.** The screen can point a source only at folders under the roots of the sources file (`roots`, below):
-`path`, the folders of `map`, and the keys of `folders` and `files` are refused outside them, by the server (at
-once) and by kurag-sync (which keeps the file's value and logs why). Without `roots` no folder can be set on the
-screen. On `run` and `shelves` (not `status`) kurag-sync lists the folders under every root, with the number of
-files directly in each, and sends them (`PUT /folders`); folders starting with `.`, `@` or `#` (git, Synology's
-`@eaDir`, `#recycle`) are left out, and the list stops at 32 levels and 20,000 folders (symbolic links are not followed). Listing walks the folders
-on every run, so keep roots to the folders sources read: a NAS share of 3,184 folders took 8 s, one of 23,569
-folders 222 s (a single measurement each, over NFS). The page's "Choose a folder" offers, per source type: use as
-`path` (dir, shelves), add to `path` (dir), map to a namespace (shelf: `map`), the namespace of this folder (shelf,
-shelves: `folders`); a file in the files list can get its own namespace (shelf, shelves: `files`).
+**Folders.** The screen can point a source only at folders under the roots: `path`, `dir`, the folders of `map`,
+and the keys of `folders` and `files` are refused outside them, by the server (at once) and by kurag-sync (which
+keeps the file's value and logs why). Without roots no folder can be set on the screen.
+
+Roots come from two places: `roots` at the top of the sources file, and the Roots page. That page shows what
+kurag-sync can see (its places, below) and adds a root under one: open the places one folder at a time, choose a
+folder, then its wall (or none; it is chosen, not defaulted). The server keeps the roots added there and gives them to
+kurag-sync with the source changes; "Export the changes as TOML" writes the whole `roots = [...]` line. A root added
+on the screen can be removed there when no source changed on the screen still names a folder only it allows; the
+file's roots stay in the file. The server refuses a root that is not under a place, one under a root already, a wall
+the file does not name, and a folder that holds a walled root without the same wall (so no folder behind a wall is
+offered outside it); kurag-sync takes a screen root only under a place.
+
+**Places** are what kurag-sync can see: `places = [...]` at the top of the sources file, or else the mount points of
+its machine or container (`/proc/self/mountinfo`), without `/` and the system's own (`/proc`, `/sys`, `/dev`,
+`/run`, `/etc`, `/boot`, `/tmp`, `/var`, `/usr` and below). In a container these are its volumes, so a new place is
+a new mount (compose `volumes`), not a screen setting. Name `places` on a machine without a container, or to show
+fewer. Anyone with the screen's login can make any folder under a place a root.
+
+Folder trees open one level at a time: opening a folder asks kurag-sync (the `folders` ask, api.md "Asks") for the
+folders right inside it, with the files directly in each; folders starting with `.`, `@` or `#` (git, Synology's
+`@eaDir`, `#recycle`) are left out, and at most 2,000 are shown per folder. Nothing is listed ahead, so a large NAS
+share costs nothing until it is opened. The page's "Choose a folder" offers, per source type: use as `path` (dir,
+shelves), add to `path` (dir), map to a namespace (shelf: `map`), the namespace of this folder (shelf, shelves:
+`folders`); a file in the files list can get its own namespace (shelf, shelves: `files`).
 
 ### The sources file
 
 ```toml
 walls = ["private"]                 # top level, before any table (see .rag.toml)
 roots = ["/srv/docs", {path = "/srv/private", wall = "private"}]   # folders the screen may choose (above)
+# places = ["/srv"]                 # what the Roots page offers roots under (default: the mount points)
 
 [rag]
 url = "http://localhost:9650"

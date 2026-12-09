@@ -193,7 +193,8 @@ fn setup(a: &Args, cmd: &str) -> Result<Setup, String> {
     // the server keeps the file's sources (to show them on the screen) and gives back the changes made there;
     // without the server, the file alone
     match rag.sources(&config::sources_json(&cfg)) {
-        Ok(over) => {
+        Ok((over, screen_roots)) => {
+            roots::lay_screen(&mut cfg, &screen_roots);
             let changed = config::apply_screen(&mut cfg, &over)?;
             if !changed.is_empty() {
                 log(&format!("changed on the screen: {}", changed.join(", ")));
@@ -202,14 +203,6 @@ fn setup(a: &Args, cmd: &str) -> Result<Setup, String> {
         Err(sync::Fail::Http(e) | sync::Fail::Net(e)) => {
             log(&format!("sources from the screen not read ({e}); the file alone"))
         }
-    }
-    // the folders under the roots, for the screen to offer (not for status: it only reads)
-    let roots = roots::roots(&cfg);
-    if cmd != "status"
-        && !roots.is_empty()
-        && let Err(sync::Fail::Http(e) | sync::Fail::Net(e)) = rag.report_folders(&roots::folders(&roots))
-    {
-        log(&format!("folders under the roots not sent: {e}"));
     }
     let data = a.data.clone().unwrap_or_else(default_data);
     Ok(Setup {
@@ -347,7 +340,7 @@ fn work_command(a: Args) -> i32 {
     // the extraction on its schedule ([extract] cron / every / at), one at a time, beside the syncs: it may take
     // its whole `minutes`
     let mut extracting: Option<std::thread::JoinHandle<i32>> = None;
-    // asks from the screen (look at a URL, preview a draft) every few seconds, also while a run takes long
+    // asks from the screen (look at a URL, preview a draft, the folders inside one), also while a run takes long
     {
         let config = a.config.clone().unwrap_or_else(|| PathBuf::from("sources.toml"));
         let env_file = a.env_file.clone().unwrap_or_else(|| config.with_file_name(".env"));
@@ -378,7 +371,8 @@ fn work_once(a: &Args, extracting: &mut Option<std::thread::JoinHandle<i32>>) ->
     let fail = |e: sync::Fail| match e {
         sync::Fail::Http(e) | sync::Fail::Net(e) => e,
     };
-    let over = rag.sources(&config::sources_json(&cfg)).map_err(fail)?;
+    let (over, screen_roots) = rag.sources(&config::sources_json(&cfg)).map_err(fail)?;
+    roots::lay_screen(&mut cfg, &screen_roots);
     config::apply_screen(&mut cfg, &over)?;
     let sources = sync::Sources::new(cfg)?;
     let data = a.data.clone().unwrap_or_else(default_data);

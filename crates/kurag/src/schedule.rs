@@ -4,7 +4,7 @@
 //! - run requests: "run once now" from the screen or the API, and push webhooks; `work` takes them
 //!   (`POST /work/take`) and runs them;
 //! - asks: short questions from the screen that need kurag-sync's reach (look at a URL, preview a draft source);
-//!   `work` takes them every few seconds (`POST /asks/take`) and answers (`PUT /asks/<id>`); the screen reads the
+//!   `work` takes them (`POST /asks/take`, which waits for one) and answers (`PUT /asks/<id>`); the screen reads the
 //!   answer (`GET /ui/asks/<id>`);
 //! - the schedule as `work` last reported it (`PUT /schedule`): per source the last and the next run, and when the
 //!   worker last spoke (it is alive while it reports, every minute).
@@ -21,12 +21,16 @@ use crate::sources::DB;
 /// A worker that has not reported for this long is shown as not running
 const ALIVE: f64 = 180.0;
 /// What can be asked of kurag-sync from the screen
-pub const ASKS: &[&str] = &["look", "preview"];
+pub const ASKS: &[&str] = &["look", "preview", "folders"];
 /// An ask not taken, or taken and not answered, within this long is given up
 const ASK_WAIT: f64 = 120.0;
+/// How long a take of asks waits for one (kurag-sync's client waits longer)
+pub const ASK_POLL: std::time::Duration = std::time::Duration::from_secs(25);
 
 pub struct Schedule {
     db: Mutex<Connection>,
+    /// Woken when the screen asks something, for a take that waits
+    pub asked: tokio::sync::Notify,
 }
 
 fn now() -> f64 {
@@ -49,7 +53,10 @@ impl Schedule {
              CREATE TABLE IF NOT EXISTS asks (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, at REAL NOT NULL,
                taken_at REAL, answer TEXT, answered_at REAL);",
         )?;
-        Ok(Schedule { db: Mutex::new(db) })
+        Ok(Schedule {
+            db: Mutex::new(db),
+            asked: tokio::sync::Notify::new(),
+        })
     }
 
     /// Asks for one run of a source; a request already waiting for it is not doubled.
@@ -91,7 +98,7 @@ impl Schedule {
         Ok(Value::Array(list.into_iter().map(|(_, v)| v).collect()))
     }
 
-    /// A question for kurag-sync: `{"kind": "look" | "preview", ...}`. Its id.
+    /// A question for kurag-sync: `{"kind": "look" | "preview" | "folders", ...}`. Its id.
     pub fn ask(&self, body: &Value) -> Result<i64, String> {
         let kind = body["kind"].as_str().unwrap_or("");
         if !ASKS.contains(&kind) {
@@ -107,7 +114,10 @@ impl Schedule {
             params![kind, body.to_string(), t],
         )
         .map_err(|e| format!("database: {e}"))?;
-        Ok(db.last_insert_rowid())
+        let id = db.last_insert_rowid();
+        // a permit stays when no take waits now, so the next one returns at once
+        self.asked.notify_one();
+        Ok(id)
     }
 
     /// The waiting asks, now taken: `[{"id", ...body}]`. Asks nobody took within ASK_WAIT are dropped.

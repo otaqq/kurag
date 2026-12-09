@@ -80,10 +80,15 @@ const MSG = {
     exportToml: "Export the changes as TOML", exportHelp: "The sources changed or added here, merged with the file, as [[source]] blocks: put them in place of the same sources in the sources file (or sources.local.toml), then undo the changes here with “All back to TOML”.",
     copy: "Copy", copied: "Copied", nothingChanged: "Nothing is changed here.",
     pickFolder: "Choose a folder", hideFolders: "Hide the folders",
-    foldersHelp: "Folders under the roots of the sources file (roots), as kurag-sync last listed them. Only these can be set here.",
-    noRoots: "The sources file names no roots: add roots = [\"/path\", ...] at its top to choose folders here.",
-    foldersAt: (t) => `Listed by kurag-sync: ${t}`, noFolders: "kurag-sync has not listed the folders yet (it does on run and shelves).",
-    truncated: "(cut: too deep or too many folders)", filterFolders: "part of the folder path", shownOf: (a, b) => `${a} of ${b} shown`,
+    foldersHelp: "Folders under the roots, opened one level at a time (kurag-sync looks inside when you open one). Only these can be set here.",
+    noRoots: "No roots yet: add one on the Roots page.", truncated: "(more folders, not shown)",
+    roots: "Roots", intro_roots: "The folders sources may point under (roots), chosen from what kurag-sync can see (places).",
+    places: "Places", placesHelp: "What kurag-sync can see: the mounts of its machine or container (or places in the sources file). They change on the machine (its mounts), not here.",
+    noPlaces: "kurag-sync has not said what it can see yet (it does when it starts).",
+    rootsHelp: "Sources set on this screen point only under these. The file's roots stay in the file; roots added here are kept on the server (and shown by Export as TOML).",
+    fromFile: "file", fromScreen: "added here", addRoot: "Add a root",
+    addRootHelp: "Open the places, choose one folder, then its wall. A folder that holds a walled root needs the same wall.",
+    wallChoose: "Wall", wallPick: "— choose —", wallNone: "none (open)", chosenFolder: (p) => `Chosen: ${p}`,
     usePath: "Use as path", addPath: "Add to path", mapTo: "Map to a namespace…", folderNs: "Namespace of this folder…", fileNs: "Namespace of this file…",
     nsPlaceholder: "namespace (e.g. it.docs)", ok: "OK", filesN: (n) => `${n} files`,
     running: "Running", recent: "Recently ended", noRunning: "Nothing is running.", noRecent: "No job has ended yet.",
@@ -170,10 +175,15 @@ const MSG = {
     exportToml: "変更を TOML で書き出す", exportHelp: "ここで変えた・足した情報源を、ファイルの値と重ねて [[source]] の形で出します。情報源のファイル（か sources.local.toml）の同じ情報源と置き換えてから、ここの「全部 TOML に戻す」で変更を取り消します。",
     copy: "コピー", copied: "コピーしました", nothingChanged: "ここで変えたものはありません。",
     pickFolder: "フォルダを選ぶ", hideFolders: "フォルダを隠す",
-    foldersHelp: "情報源のファイルの roots の下のフォルダ（kurag-sync が最後に調べたもの）。ここで選べるのは、この中だけ。",
-    noRoots: "情報源のファイルに roots がありません。ここでフォルダを選ぶには、ファイルの一番上に roots = [\"/path\", ...] を足してください。",
-    foldersAt: (t) => `kurag-sync が調べた時刻: ${t}`, noFolders: "kurag-sync がまだフォルダを調べていません（run と shelves のたびに調べます）。",
-    truncated: "（深すぎるか多すぎて、途中まで）", filterFolders: "フォルダの path の一部", shownOf: (a, b) => `${b} 件のうち ${a} 件`,
+    foldersHelp: "roots の下のフォルダ。開くたびに、kurag-sync がその中を 1 段だけ調べます。ここで選べるのは、この中だけ。",
+    noRoots: "roots がまだありません。roots のページで足してください。", truncated: "（ほかにもフォルダがあり、出していません）",
+    roots: "roots", intro_roots: "情報源が指してよいフォルダ（roots）を、kurag-sync に見える場所（places）から選びます。",
+    places: "置き場所（places）", placesHelp: "kurag-sync に見える場所: 機械かコンテナの mount（情報源のファイルに places があればそれ）。変えるのは機械の側（mount）で、ここではありません。",
+    noPlaces: "kurag-sync がまだ、見える場所を知らせていません（起動のときに知らせます）。",
+    rootsHelp: "この画面で設定する情報源は、この下だけを指せます。ファイルの roots はファイルに残り、ここで足した roots は server に残ります（TOML の書き出しにも出ます）。",
+    fromFile: "ファイル", fromScreen: "ここで追加", addRoot: "root を足す",
+    addRootHelp: "置き場所を開いてフォルダを 1 つ選び、壁を選びます。壁のある root を含むフォルダには、同じ壁が要ります。",
+    wallChoose: "壁", wallPick: "— 選ぶ —", wallNone: "なし（壁の外）", chosenFolder: (p) => `選んだもの: ${p}`,
     usePath: "path にする", addPath: "path に足す", mapTo: "棚に割り当てる…", folderNs: "このフォルダの棚…", fileNs: "このファイルの棚…",
     nsPlaceholder: "棚（namespace。例: it.docs）", ok: "OK", filesN: (n) => `ファイル ${n}`,
     running: "動いている仕事", recent: "最近終わった仕事", noRunning: "動いている仕事はありません。", noRecent: "まだ終わった仕事はありません。",
@@ -227,7 +237,7 @@ const when = (s) => s ? new Date(s * 1000).toLocaleString(lang) : "—";
 
 // ---------- the frame: header, side menu, footer ----------
 
-const NAV = [["g_find", ["home", "search", "graph"]], ["g_knowledge", ["sources", "namespaces"]], ["g_run", ["jobs", "settings"]]];
+const NAV = [["g_find", ["home", "search", "graph"]], ["g_knowledge", ["sources", "roots", "namespaces"]], ["g_run", ["jobs", "settings"]]];
 const PAGES = NAV.flatMap(([, p]) => p);
 
 function route() {
@@ -363,6 +373,11 @@ function tval(v) {
 }
 function toToml(src) {
   const out = [];
+  const screen = (src.roots || []).filter(r => r.from === "screen");
+  if (screen.length) {
+    out.push("# roots, with those added on kurag's screen: put in place of roots at the top of the sources file");
+    out.push("roots = [" + (src.roots || []).map(r => r.wall ? tval({ path: r.path, wall: r.wall }) : tval(r.path)).join(", ") + "]", "");
+  }
   for (const s of src.sources.filter(x => x.changed)) {
     const over = src.overrides[s.name] || {};
     const set = Object.keys(over).filter(k => over[k] !== null), gone = Object.keys(over).filter(k => over[k] === null);
@@ -408,20 +423,50 @@ function AskNs({ label, onOk }) {
 
 const asList = (v) => v === undefined || v === null ? [] : Array.isArray(v) ? v : [v];
 
-// The folders under the roots; what a folder can become depends on the source's type
-function FolderPicker({ s, save }) {
-  const [d, setD] = useState(null), [q, setQ] = useState(""), [err, setErr] = useState(null);
-  useEffect(() => { get("ui/folders").then(setD, e => setErr(e.message)); }, []);
-  if (err) return html`<p class="warn">${err}</p>`;
-  if (!d) return html`<p class="muted">${t("loading")}</p>`;
-  const roots = d.roots.filter(r => inScope(r.wall));
-  if (!d.at) return html`<p class="empty">${t("noFolders")}</p>`;
-  const type = s.values.type, v = s.values;
+// A folder tree opened one level at a time: kurag-sync lists the folders inside one when it is opened (the folders
+// ask). tops: [{path, wall}]; row(x) renders the cells after the name; folders behind a wall out of scope are left out.
+function Tree({ tops, row, src }) {
+  const [kids, setKids] = useState({}), [open, setOpen] = useState({});
+  const hidden = (p) => (src.roots || []).some(r => r.wall && !inScope(r.wall) && (p === r.path || p.startsWith(r.path + "/")));
+  const toggle = (p) => {
+    const o = !open[p];
+    setOpen(x => ({ ...x, [p]: o }));
+    if (o && !kids[p]) {
+      setKids(x => ({ ...x, [p]: "loading" }));
+      askSync({ kind: "folders", path: p }).then(d => setKids(x => ({ ...x, [p]: d })), e => setKids(x => ({ ...x, [p]: { error: e.message } })));
+    }
+  };
   const rows = [];
-  for (const r of roots) for (const [rel, n] of r.dirs) rows.push({ path: rel ? `${r.path}/${rel}` : r.path, depth: rel ? rel.split("/").length : 0, n, root: !rel, r });
-  const ql = q.toLowerCase();
-  const hit = rows.filter(x => !ql || x.path.toLowerCase().includes(ql));
-  const shown = hit.slice(0, 400);
+  const walk = (n, depth) => {
+    const k = kids[n.path];
+    rows.push({ ...n, depth, files: k && k.dirs ? k.files : n.files });
+    if (!open[n.path]) return;
+    if (k === "loading") rows.push({ note: t("loading"), depth: depth + 1 });
+    else if (k && k.error) rows.push({ note: k.error, warn: true, depth: depth + 1 });
+    else if (k) {
+      for (const [name, files, inner] of k.dirs) {
+        const p = n.path === "/" ? "/" + name : `${n.path}/${name}`;
+        if (!hidden(p)) walk({ path: p, name, files, inner, wall: n.wall }, depth + 1);
+      }
+      if (k.truncated) rows.push({ note: t("truncated"), warn: true, depth: depth + 1 });
+    }
+  };
+  for (const n of tops) if (!hidden(n.path)) walk({ ...n, name: n.path, inner: true }, 0);
+  return html`<div class="scroll folders"><table><tbody>${rows.map(x => x.note
+    ? html`<tr><td colspan="3"><span class=${x.warn ? "warn" : "muted"} style=${`padding-left:${x.depth * 14 + 18}px`}>${x.note}</span></td></tr>`
+    : html`<tr><td class="wrap"><span style=${`padding-left:${x.depth * 14}px`}>
+        ${x.inner ? html`<button class="twist" onClick=${() => toggle(x.path)}>${open[x.path] ? "▾" : "▸"}</button>` : html`<span class="twist"></span>`}
+        <code>${x.name}</code></span>${x.wall ? html` <span class="chip">${t("wall")} ${x.wall}</span>` : null}</td>
+      <td class="num muted">${x.files === undefined ? "" : t("filesN", x.files)}</td><td>${row ? row(x) : null}</td></tr>`)}</tbody></table></div>`;
+}
+
+const rootsInScope = (src) => (src.roots || []).filter(r => inScope(r.wall));
+const NoRoots = () => html`<p class="empty">${t("noRoots")} <a href="#/roots">${t("roots")}</a></p>`;
+
+// The folders under the roots; what a folder can become depends on the source's type
+function FolderPicker({ s, save, src }) {
+  const roots = rootsInScope(src);
+  const type = s.values.type, v = s.values;
   const actions = (x) => {
     const a = [];
     if (type === "dir" || type === "shelves") a.push(html`<button onClick=${() => save("path", x.path)}>${t("usePath")}</button>`);
@@ -434,15 +479,8 @@ function FolderPicker({ s, save }) {
     if (type === "shelf" || type === "shelves") a.push(html`<${AskNs} label=${t("folderNs")} onOk=${ns => save("folders", { ...(v.folders || {}), [x.path]: ns })} />`);
     return a;
   };
-  return html`<p class="help">${t("foldersHelp")} ${t("foldersAt", when(d.at))}</p>
-    ${!roots.length ? html`<p class="empty">${t("noRoots")}</p>` : html`
-    <div class="toolbar"><input type="search" placeholder=${t("filterFolders")} value=${q} onInput=${e => setQ(e.target.value)} />
-      <span class="muted">${t("shownOf", shown.length, hit.length)}</span>
-      ${roots.some(r => r.truncated) ? html`<span class="warn">${t("truncated")}</span>` : null}</div>
-    <div class="scroll folders"><table><tbody>${shown.map(x => html`<tr>
-      <td class="wrap"><span style=${`padding-left:${ql ? 0 : x.depth * 14}px`}><code>${ql || x.root ? x.path : x.path.split("/").pop()}</code></span>
-        ${x.r.wall ? html` <span class="chip">${t("wall")} ${x.r.wall}</span>` : null}</td>
-      <td class="num muted">${t("filesN", x.n)}</td><td>${actions(x)}</td></tr>`)}</tbody></table></div>`}`;
+  return html`<p class="help">${t("foldersHelp")}</p>
+    ${!roots.length ? html`<${NoRoots} />` : html`<${Tree} tops=${roots} row=${actions} src=${src} />`}`;
 }
 
 function Files({ name, report, counts, s, save }) {
@@ -528,11 +566,11 @@ const KINDS = ["folder", "download", "reference"];
 const kindOf = (v) => v.type === "web" ? (v.fetch === "reference" ? "reference" : "download")
   : ["dir", "shelf", "shelves"].includes(v.type) ? "folder" : "other";
 
-// Asks kurag-sync something through the server and waits for the answer (it looks every 5 seconds)
+// Asks kurag-sync something through the server and waits for the answer (kurag-sync waits on the server for asks)
 async function askSync(body) {
   const { id } = await send("POST", "ui/asks", body);
-  for (let i = 0; i < 100; i++) {
-    await new Promise(r => setTimeout(r, 1500));
+  for (let i = 0; i < 150; i++) {
+    await new Promise(r => setTimeout(r, i < 5 ? 300 : 1000));
     const a = await get("ui/asks/" + id);
     if (a.state === "answered") { if (a.answer && a.answer.error) throw new Error(a.answer.error); return a.answer; }
     if (a.state === "unanswered") throw new Error(t("noAnswer"));
@@ -557,29 +595,45 @@ function Common({ v, set, ns }) {
 }
 
 // Folders under the roots, chosen with checkboxes (several), or one (single)
-function FolderChoose({ chosen, onChange, single }) {
-  const [d, setD] = useState(null), [q, setQ] = useState(""), [err, setErr] = useState(null);
-  useEffect(() => { get("ui/folders").then(setD, e => setErr(e.message)); }, []);
-  if (err) return html`<p class="warn">${err}</p>`;
-  if (!d) return html`<p class="muted">${t("loading")}</p>`;
-  if (!d.at) return html`<p class="empty">${t("noFolders")}</p>`;
-  const roots = d.roots.filter(r => inScope(r.wall));
-  if (!roots.length) return html`<p class="empty">${t("noRoots")}</p>`;
-  const rows = [];
-  for (const r of roots) for (const [rel, n] of r.dirs) rows.push({ path: rel ? `${r.path}/${rel}` : r.path, depth: rel ? rel.split("/").length : 0, n, root: !rel, r });
-  const ql = q.toLowerCase();
-  const hit = rows.filter(x => !ql || x.path.toLowerCase().includes(ql));
-  const shown = hit.slice(0, 400);
+function FolderChoose({ chosen, onChange, single, src }) {
+  const roots = rootsInScope(src);
+  if (!roots.length) return html`<${NoRoots} />`;
   const toggle = (p) => onChange(single ? (chosen.includes(p) ? [] : [p]) : chosen.includes(p) ? chosen.filter(x => x !== p) : [...chosen, p]);
+  return html`<p class="help">${t("foldersHelp")}${chosen.length ? " · " + t("chosenN", chosen.length) : ""}</p>
+    <${Tree} tops=${roots} src=${src} row=${x => html`<input type=${single ? "radio" : "checkbox"} checked=${chosen.includes(x.path)} onChange=${() => toggle(x.path)} />`} />`;
+}
+
+// The roots: the file's and the screen's, and adding one under a place kurag-sync can see
+function Roots({ src, onSrc }) {
+  const [pick, setPick] = useState(null), [wall, setWall] = useState(""), [err, setErr] = useState(null);
+  const roots = rootsInScope(src), hiddenN = (src.roots || []).length - roots.length;
+  const places = src.places || [];
+  const call = (method, body) => send(method, "ui/roots", body).then(v => { onSrc(v); setErr(null); setPick(null); setWall(""); }, e => setErr(e.message));
   return html`
-    <div class="toolbar"><input type="search" placeholder=${t("filterFolders")} value=${q} onInput=${e => setQ(e.target.value)} />
-      <span class="muted">${t("shownOf", shown.length, hit.length)}</span>
-      ${chosen.length ? html`<span>${t("chosenN", chosen.length)}</span>` : null}</div>
-    <div class="scroll folders"><table><tbody>${shown.map(x => html`<tr>
-      <td><input type=${single ? "radio" : "checkbox"} checked=${chosen.includes(x.path)} onChange=${() => toggle(x.path)} /></td>
-      <td class="wrap"><span style=${`padding-left:${ql ? 0 : x.depth * 14}px`}><code>${ql || x.root ? x.path : x.path.split("/").pop()}</code></span>
-        ${x.r.wall ? html` <span class="chip">${t("wall")} ${x.r.wall}</span>` : null}</td>
-      <td class="num muted">${t("filesN", x.n)}</td></tr>`)}</tbody></table></div>`;
+    <h2>${t("places")}</h2>
+    <p class="help">${t("placesHelp")}</p>
+    ${places.length ? html`<p>${places.map(p => html`<code class="chip">${p}</code> `)}</p>` : html`<p class="empty">${t("noPlaces")}</p>`}
+    <h2>${t("roots")}</h2>
+    <p class="help">${t("rootsHelp")}</p>
+    ${err ? html`<p class="warn">${err}</p>` : null}
+    ${roots.length ? html`<div class="scroll"><table><tbody>${roots.map(r => html`<tr>
+      <td><code>${r.path}</code>${r.wall ? html` <span class="chip">${t("wall")} ${r.wall}</span>` : null}</td>
+      <td>${r.from === "screen" ? html`<span class="chip on">${t("fromScreen")}</span>` : html`<span class="muted">${t("fromFile")}</span>`}</td>
+      <td>${r.from === "screen" ? html`<button onClick=${() => call("DELETE", { path: r.path })}>${t("remove")}</button>` : null}</td></tr>`)}</tbody></table></div>`
+      : html`<p class="empty">${t("noRoots")}</p>`}
+    ${hiddenN ? html`<p class="help">${t("hiddenN", hiddenN)}</p>` : null}
+    ${places.length ? html`<h2>${t("addRoot")}</h2>
+      <p class="help">${t("addRootHelp")}</p>
+      <${Tree} tops=${places.map(p => ({ path: p }))} src=${src}
+        row=${x => html`<input type="radio" name="root" checked=${pick === x.path} onChange=${() => setPick(x.path)} />`} />
+      <form class="row-form" onSubmit=${e => { e.preventDefault(); call("POST", { path: pick, wall: wall === "-" ? null : wall }); }}>
+        <span>${pick ? t("chosenFolder", pick) : ""}</span>
+        <label>${t("wallChoose")} <select value=${wall} onChange=${e => setWall(e.target.value)} required>
+          <option value="">${t("wallPick")}</option><option value="-">${t("wallNone")}</option>
+          ${(src.walls || []).filter(w => inScope(w)).map(w => html`<option value=${w}>${w}</option>`)}</select></label>
+        <button disabled=${!pick || !wall}>${t("addRoot")}</button>
+      </form>` : null}
+    <${Export} src=${{ ...src, sources: src.sources.filter(x => inScope(x.wall)) }} />`;
 }
 
 // What kurag-sync found at a URL, offered as choices
@@ -661,7 +715,7 @@ function AddSource({ kind, src, ns, onSrc }) {
         <button disabled=${busy === "look"}>${busy === "look" ? t("asking") : t("lookUrl")}</button></form>
       ${look ? html`<${LookResult} r=${look} pick=${pick} setPick=${setPick} />` : null}` : html`
       <h2>1. ${t("chooseFolders")}</h2>
-      <${FolderChoose} chosen=${v.folders} onChange=${f => { set({ folders: f, ...(v.name || !f.length ? {} : { name: slug(f[0].split("/").pop()) }) }); setPrev(null); }} />
+      <${FolderChoose} src=${src} chosen=${v.folders} onChange=${f => { set({ folders: f, ...(v.name || !f.length ? {} : { name: slug(f[0].split("/").pop()) }) }); setPrev(null); }} />
       <div class="choices">${TYPES.map(([k]) => html`<label><input type="checkbox" checked=${v.types.includes(k)}
         onChange=${() => set({ types: v.types.includes(k) ? v.types.filter(x => x !== k) : [...v.types, k] })} /> ${k.toUpperCase()}</label>`)}</div>`}
     <h2>2. ${t("whereWhen")}</h2>
@@ -673,7 +727,7 @@ function AddSource({ kind, src, ns, onSrc }) {
       ${kind === "reference" ? html`<p class="help">${t("refNote")}</p>` : html`
         <p class="help">${t("dirHelp")}</p>
         <details><summary>${v.dir.length ? html`<code>${v.dir[0]}</code>` : t("dirDefault")}</summary>
-          <${FolderChoose} chosen=${v.dir} onChange=${d => set({ dir: d })} single=${true} /></details>`}` : null}
+          <${FolderChoose} src=${src} chosen=${v.dir} onChange=${d => set({ dir: d })} single=${true} /></details>`}` : null}
     <h2>3. ${t("tryAndSave")}</h2>
     <div class="row-form">
       <button disabled=${!ready || !!busy} onClick=${doPreview}>${busy === "preview" ? t("asking") : t("preview")}</button>
@@ -762,7 +816,7 @@ function Source({ src, name, onSrc }) {
     ${s.changed || !s.in_toml ? html`<p><button onClick=${reset}>${s.in_toml ? t("resetAll") : t("deleteSource")}</button></p>` : null}
     ${s.values.type !== "git" ? html`<h2>${t("pickFolder")}</h2>
       <p><button onClick=${() => setPick(!pick)}>${pick ? t("hideFolders") : t("pickFolder")}</button></p>
-      ${pick ? html`<${FolderPicker} s=${s} save=${save} />` : null}` : null}
+      ${pick ? html`<${FolderPicker} s=${s} save=${save} src=${src} />` : null}` : null}
     <${Files} name=${name} report=${s.report} counts=${s.files} s=${s} save=${save} />`;
 }
 
@@ -808,6 +862,7 @@ function App() {
   else if (r.name === "jobs") body = html`<p class="help">${t("jobsHelp")}</p><${JobTables} jobs=${jobs} walls=${walls} src=${s.src} recentMax=${200} />`;
   else if (r.name === "namespaces") body = html`<${Namespaces} ns=${ns} />`;
   else if (r.name === "addsrc") body = html`<${AddSource} key=${r.id} kind=${r.id} src=${s.src} ns=${ns} onSrc=${setSrc} />`;
+  else if (r.name === "roots") body = html`<${Roots} src=${s.src} onSrc=${setSrc} />`;
   else if (r.name === "sources") body = r.id ? html`<${Source} src=${s.src} name=${r.id} onSrc=${setSrc} />` : html`<${Sources} src=${s.src} onSrc=${setSrc} />`;
   else body = html`<p class="empty">${t("notYet")}</p>`;
   return html`

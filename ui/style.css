@@ -154,3 +154,4 @@ main.full .intro { margin: 0; padding: 8px 16px 0; }
 .choices { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
 .row-form label { display: inline-flex; align-items: center; gap: 6px; }
 details summary { cursor: pointer; color: var(--accent); margin: 4px 0; }
+.folders .twist { display: inline-block; width: 18px; padding: 0; border: 0; background: none; cursor: pointer; color: inherit; text-align: center; }

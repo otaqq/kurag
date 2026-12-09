@@ -5,6 +5,7 @@
 //! - `preview` `{source}`: a draft source, not saved. A web source: its first pages fetched and extracted into
 //!   memory (as `fetch = "reference"`, in a folder of its own that is removed after), nothing sent. A folder source
 //!   (`dir` / `shelf`): its files counted by type, and the PDFs whose text kurag-sync already read without text.
+//! - `folders` `{path}`: the folders right inside one folder under a place or a root, for the screen's tree.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,10 @@ pub fn answer(ask: &Value, cfg: &Table, cache: &Path) -> Value {
             None => Err("look needs url".into()),
         },
         Some("preview") => preview(&ask["source"], ask["id"].as_i64().unwrap_or(0), cfg, cache),
+        Some("folders") => match ask["path"].as_str() {
+            Some(p) => crate::roots::list(p.trim(), cfg),
+            None => Err("folders needs path".into()),
+        },
         other => Err(format!("unknown ask {other:?}")),
     };
     r.unwrap_or_else(|e| json!({"error": e}))
@@ -360,19 +365,20 @@ fn preview_folders(t: &Table, cfg: &Table, cache: &Path) -> Result<Value, String
     )
 }
 
-/// The loop of `work` for asks: every few seconds, take and answer. Errors are logged and the loop goes on.
+/// The loop of `work` for asks: take (the server waits a while for one) and answer. Errors are logged and the loop
+/// goes on.
 pub fn serve(config: PathBuf, data: PathBuf, env_file: PathBuf) {
     loop {
         if let Err(e) = once(&config, &data, &env_file) {
             log(&format!("asks: {e}"));
             std::thread::sleep(Duration::from_secs(30));
         }
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
 fn once(config: &Path, data: &Path, env_file: &Path) -> Result<(), String> {
-    let cfg = crate::config::load(config)?;
+    let mut cfg = crate::config::load(config)?;
     let mut env = crate::config::load_env(env_file);
     env.extend(std::env::vars());
     let rag_cfg = crate::config::table(&cfg, "rag");
@@ -382,7 +388,8 @@ fn once(config: &Path, data: &Path, env_file: &Path) -> Result<(), String> {
     let fail = |e: crate::sync::Fail| match e {
         crate::sync::Fail::Http(e) | crate::sync::Fail::Net(e) => e,
     };
-    let asks = rag.take_asks().map_err(fail)?;
+    let (asks, screen_roots) = rag.take_asks().map_err(fail)?;
+    crate::roots::lay_screen(&mut cfg, &screen_roots);
     let cache = crate::sync::Paths::new(data).cache;
     for a in asks {
         let id = a["id"].as_i64().unwrap_or(0);

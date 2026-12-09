@@ -327,9 +327,9 @@ sequenceDiagram
   participant K as kurag (server.db)
   participant U as browser (/ui#/sources)
   S->>K: PUT /sources (sources.toml + .local, as JSON)
-  K-->>S: overrides {name: {key: value | null}}
+  K-->>S: overrides {name: {key: value | null}}, screen_roots
   S->>S: lay them over the file, then run
-  S->>K: PUT /folders (run, shelves: the folders under the roots)
+  S->>K: POST /asks/take (work: waits for an ask, e.g. the folders inside one)
   S->>K: PUT /sources/<name>/files (after each source of a full run)
   U->>K: GET /ui/sources
   U->>K: PUT /ui/sources/<name> (keys) or DELETE (back to the file)
@@ -338,12 +338,13 @@ sequenceDiagram
 The server keeps its tables in `DATA_DIR/server.db` (a file, so it is never taken for a namespace folder):
 `sources_base` (the last sources kurag-sync sent, one row), `source_override` (one JSON object per source name),
 `source_files` (per source and file: namespace, status, parts, reason, last read, last seen), `source_reports`
-(per source: when it last reported, and whether the report was complete) and `folders` (the last folder list, one
-row).
+(per source: when it last reported, and whether the report was complete) and `screen_roots` (the roots added on the
+screen, with their walls).
 Only kurag-sync reads files, so the server cannot check that a folder exists; it checks names, keys, `enabled`,
-that a new source has a type kurag-sync reads, and that every folder or file a change names lies under a root of
-the file (the same rule kurag-sync applies again: absolute, no `.` or `..`, a root or below one). The roots are the
-boundary of what the screen can make kurag-sync read; the screen cannot change them. kurag-sync applies the changes before its own checks, so a change
+that a new source has a type kurag-sync reads, and that every folder or file a change names lies under a root (the
+same rule kurag-sync applies again: absolute, no `.` or `..`, a root or below one). The roots are the boundary of
+what the screen can make kurag-sync read. The screen can add roots, but only under the places kurag-sync reported
+(its mounts), and kurag-sync checks that again; the places themselves are set on the machine. kurag-sync applies the changes before its own checks, so a change
 that kurag-sync refuses (a namespace across a wall, a bad schedule) fails there, as it would in the file.
 serde_json keeps key order (`preserve_order`) on both sides, because a `[source.map]` is read in its order.
 

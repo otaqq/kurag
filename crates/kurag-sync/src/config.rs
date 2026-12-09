@@ -57,7 +57,8 @@ pub fn load(path: &Path) -> Result<Table, String> {
     Ok(cfg)
 }
 
-/// What the server keeps of the sources file (`PUT /sources`): the sources and the walls, as JSON.
+/// What the server keeps of the sources file (`PUT /sources`): the sources, the walls, the roots and the places
+/// (what kurag-sync can see, for roots added on the screen), as JSON.
 pub fn sources_json(cfg: &Table) -> serde_json::Value {
     let list = cfg.get("source").cloned().unwrap_or(Value::Array(Vec::new()));
     let walls = cfg.get("walls").cloned().unwrap_or(Value::Array(Vec::new()));
@@ -69,6 +70,7 @@ pub fn sources_json(cfg: &Table) -> serde_json::Value {
         "sources": serde_json::to_value(list).unwrap_or_default(),
         "walls": serde_json::to_value(walls).unwrap_or_default(),
         "roots": roots,
+        "places": crate::roots::places(cfg),
     })
 }
 

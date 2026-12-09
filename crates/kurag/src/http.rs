@@ -104,7 +104,6 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sources", get(sources_view).put(sources_base))
         .route("/sources/{name}", put(source_override).delete(source_reset))
         .route("/sources/{name}/files", get(source_files).put(source_files_report))
-        .route("/folders", get(folders_view).put(folders_report))
         .route("/jobs", get(jobs_list).post(job_start))
         .route("/jobs/{id}", patch(job_update))
         .route("/freshness", get(freshness))
@@ -187,9 +186,23 @@ async fn work_take(State(app): S) -> Answer<Value> {
     blocking(move || Ok(Json(json!({"requests": app.schedule.take()?})))).await
 }
 
-/// kurag-sync `work` takes the waiting asks (every few seconds).
+/// kurag-sync `work` takes the waiting asks, with the roots added on the screen. When none waits, the answer waits
+/// for one (up to ASK_POLL), so the screen gets an answer at once without kurag-sync asking every second.
 async fn asks_take(State(app): S) -> Answer<Value> {
-    blocking(move || Ok(Json(json!({"asks": app.schedule.take_asks()?})))).await
+    let until = tokio::time::Instant::now() + crate::schedule::ASK_POLL;
+    loop {
+        let a = app.clone();
+        let asks = blocking(move || Ok(a.schedule.take_asks()?)).await?;
+        if asks.as_array().is_some_and(|l| !l.is_empty())
+            || tokio::time::timeout_at(until, app.schedule.asked.notified())
+                .await
+                .is_err()
+        {
+            let a = app.clone();
+            let roots = blocking(move || Ok(a.sources.screen_roots()?)).await?;
+            return Ok(Json(json!({"asks": asks, "roots": roots})));
+        }
+    }
 }
 
 /// kurag-sync's answer to an ask.
@@ -348,15 +361,21 @@ pub(crate) async fn freshness(State(app): S) -> Answer<Value> {
     blocking(move || Ok(Json(app.sources.freshness()?))).await
 }
 
-/// The folders under the roots, as kurag-sync last listed them.
-pub(crate) async fn folders_view(State(app): S) -> Answer<Value> {
-    blocking(move || Ok(Json(app.sources.folders()?))).await
+/// A root added on the screen: `{"path", "wall"}`.
+pub(crate) async fn root_add(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        app.sources.add_root(&body).map_err(unprocessable)?;
+        Ok(Json(sources_full(&app)?))
+    })
+    .await
 }
 
-async fn folders_report(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
+/// Removes a root added on the screen: `{"path"}`.
+pub(crate) async fn root_remove(State(app): S, Json(body): Json<Value>) -> Answer<Value> {
     blocking(move || {
-        app.sources.set_folders(&body).map_err(unprocessable)?;
-        Ok(Json(json!({"ok": true})))
+        let path = body["path"].as_str().unwrap_or("");
+        app.sources.remove_root(path).map_err(unprocessable)?;
+        Ok(Json(sources_full(&app)?))
     })
     .await
 }

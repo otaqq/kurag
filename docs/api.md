@@ -24,8 +24,6 @@ the header
 | `DELETE /sources/<name>` | drop the screen's changes to one source (back to the file) |
 | `PUT /sources/<name>/files` | kurag-sync reports what each file of a source gave in a run |
 | `GET /sources/<name>/files` | a source's files as last reported, failed and empty first |
-| `PUT /folders` | kurag-sync sends the folders under the roots of its sources file |
-| `GET /folders` | those folders, for the screen to offer |
 | `POST /jobs` | a client reports that a job starts |
 | `PATCH /jobs/<id>` | its progress and its end |
 | `GET /jobs` | running jobs and the newest ended ones, with rate and expected end |
@@ -221,12 +219,15 @@ screen: each source's merged `values`, and per key its value, the file's value a
 `PUT /sources/<name>` replaces the changes to one source with an object of keys (`{}` is the same as `DELETE`).
 `name` cannot be set; `enabled` is true, false or null; a source that is not in the file needs a `type`
 (`git`, `dir`, `shelf`, `shelves`); `path`, the folders of `map` and the keys of `folders` and `files` must be
-absolute, without `.` or `..`, and under a root of the file (`roots` in `PUT /sources`: `[{"path", "wall"}]`).
-Answers as `GET /sources`, which also gives `roots`.
+absolute, without `.` or `..`, and under a root (`roots` in `PUT /sources`: `[{"path", "wall"}]`, or one added on
+the screen). Answers as `GET /sources`, which also gives `roots` (each with `from`: `file` or `screen`),
+`screen_roots` (those added on the screen, which kurag-sync lays over its file's) and `places` (what kurag-sync can
+see, as it sent them in `PUT /sources`).
 
-`PUT /folders` (kurag-sync, on `run` and `shelves`): `{"roots": [{"path": "/srv/docs", "wall": null, "dirs":
-[["", 0], ["books", 3], ["books/algebra", 12]], "truncated": false, "error": null}]}`, each folder as `[path
-relative to the root, files directly in it]`. `GET /folders` gives the last one, with `at`.
+Roots on the screen (only behind the page's login): `POST /ui/roots` `{"path", "wall"}` adds one (`wall` a name of
+`walls` or null), `DELETE /ui/roots` `{"path"}` removes one added there; both answer as `GET /sources`, or 422 with
+why: not under a place, under a root already, a folder holding a walled root without its wall, an unknown wall, or
+(removing) a source changed on the screen still names a folder under it.
 
 `PUT /sources/<name>/files` (kurag-sync, after each source of a full run, not with `--namespace` or `--dry-run`):
 `{"complete": true, "files": [{"path": "a.pdf", "namespace": "it.docs", "status": "empty", "parts": 0, "reason":
@@ -286,11 +287,13 @@ queued, started by `hook`. Answer: `{"queued": ["docs-repo"]}`; 401 for a bad si
 ## Asks
 
 Questions from the screen that need kurag-sync's reach: the server does not fetch pages or read folders itself.
-The screen asks (`POST /ui/asks`, body `{"kind": "look", "url": "https://..."}` or `{"kind": "preview", "source":
-{...}}`, answer `{"id"}`) and reads the answer (`GET /ui/asks/<id>`: `{"id", "kind", "state", "answer"}`, state
+The screen asks (`POST /ui/asks`, body `{"kind": "look", "url": "https://..."}`, `{"kind": "preview", "source":
+{...}}` or `{"kind": "folders", "path": "/srv/docs"}`, answer `{"id"}`) and reads the answer (`GET /ui/asks/<id>`: `{"id", "kind", "state", "answer"}`, state
 `waiting`, `taken`, `answered`, or `unanswered` when no worker took it or answered within 2 minutes).
 
-`POST /asks/take` (`kurag-sync work`, every 5 seconds, beside its runs): `{"asks": [{"id", "kind", ...}]}`, now taken.
+`POST /asks/take` (`kurag-sync work`, in a loop beside its runs): `{"asks": [{"id", "kind", ...}], "roots": [...]}`,
+the asks now taken and the roots added on the screen. When none waits, the answer waits up to 25 seconds for one, so
+an ask is answered at once without kurag-sync asking every second.
 `PUT /asks/<id>`: the answer, any JSON (`{"error": "..."}` when it could not be answered); 404 for an unknown id.
 
 - `look`: `{"url", "final_url", "status", "content_type", "is": "page" | "feed" | "sitemap" | "pdf", "title",
@@ -301,6 +304,8 @@ The screen asks (`POST /ui/asks`, body `{"kind": "look", "url": "https://..."}` 
   fetched and extracted into memory (as `fetch = "reference"`, in a folder that is removed after), nothing sent.
 - `preview` of a `dir` or `shelf` source: `{"files", "by_type": {"pdf": 3}, "pdf_no_text", "pdf_not_read", "sample",
   "truncated"}`: its files counted (at most 50,000), and of the PDFs kurag-sync read before, those mostly without text.
+- `folders`: `{"path", "dirs": [[name, files, has folders]], "files", "truncated"}`: the folders right inside one
+  folder under a place or a root (hidden ones left out, at most 2,000), each with the files directly in it.
 
 Asks are kept for a day.
 
@@ -324,7 +329,7 @@ With `UI_PASSWORD` set, `/ui` serves a read-only browser view (Basic login with 
 pages are addressed as `/ui#/<page>/<id>` (for example `/ui#/graph/<ns>`). The graph page shows search, hub
 sections, sections linked to one and the text of a section. Its JSON routes (`/ui/namespaces`, `/ui/search/<ns>`,
 `/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`) are for that page and may change between versions. The
-sources page uses `/ui/sources`, `/ui/sources/<name>`, `/ui/sources/<name>/files` and `/ui/folders`, which are `GET
-/sources`, `PUT` and `DELETE /sources/<name>`, `GET /sources/<name>/files` and `GET /folders` behind the page's
-login. The home page (the dashboard) and the jobs page use `/ui/jobs` and `/ui/freshness` (`GET /jobs`, `GET
+sources page uses `/ui/sources`, `/ui/sources/<name>`, `/ui/sources/<name>/files`, `/ui/roots` and `/ui/asks`, which
+are `GET /sources`, `PUT` and `DELETE /sources/<name>`, `GET /sources/<name>/files`, the roots above and the asks
+behind the page's login. The home page (the dashboard) and the jobs page use `/ui/jobs` and `/ui/freshness` (`GET /jobs`, `GET
 /freshness`).
