@@ -3,7 +3,7 @@
 //! detection, namespaces, walls, chunks and deletes are those of a dir source.
 //!
 //! Which pages: `urls` (a list), `links` (a file of URLs, e.g. a Markdown link list; `<!-- -->` left out), `feed`
-//! (RSS or Atom: the items' links), `sitemap` (its `<loc>`s, one level of sitemap index) and `[source.papers]`
+//! (RSS or Atom: the items' links; `newest` keeps each feed's first N), `sitemap` (its `<loc>`s, one level of sitemap index) and `[source.papers]`
 //! (papers people picked: Hugging Face Daily Papers, by upvotes; each paper from arXiv's HTML version, else its
 //! abstract page), up to `max_pages`.
 //! How: robots.txt of each host is obeyed (the group of `kurag-sync`, else `*`; Disallow / Allow by the longest
@@ -433,9 +433,19 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
         }
         r.text().map_err(|e| format!("{u}: {e}"))
     };
+    // a feed that lists its whole past: its newest items only (feeds list the newest first)
+    let newest = src
+        .get("newest")
+        .and_then(toml::Value::as_integer)
+        .map(|n| n.max(1) as usize);
     for f in strings(src, "feed") {
         match get(&f) {
-            Ok(x) => urls.extend(feed_links(&x).into_iter().map(Page::plain)),
+            Ok(x) => urls.extend(
+                feed_links(&x)
+                    .into_iter()
+                    .take(newest.unwrap_or(usize::MAX))
+                    .map(Page::plain),
+            ),
             Err(e) => log(&format!("{name}: feed not read: {e}")),
         }
     }

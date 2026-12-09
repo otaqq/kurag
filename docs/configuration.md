@@ -217,7 +217,8 @@ namespace = "it.docs"
 every = "1d"
 urls = ["https://docs.example/intro.html"]     # pages, and/or:
 links = "/srv/links/tool-docs.md"              # a file of URLs (a Markdown link list; <!-- --> left out)
-feed = "https://blog.example/feed.xml"         # RSS or Atom: the items' pages
+feed = "https://blog.example/feed.xml"         # RSS or Atom: the items' pages (one or a list)
+newest = 50                                    # each feed's newest items only (some feeds list their whole past)
 sitemap = "https://docs.example/sitemap.xml"   # its pages (one level of sitemap index)
 max_pages = 200                                # at most this many pages per run (default 200)
 [source.papers]                                # and/or papers people picked (below)
