@@ -94,7 +94,13 @@ to show on the screen which value comes from the file. So the screen shows `sour
 in the environment (`token_env`), never as values in the sources file.
 
 The page shows each value with its origin (file, changed on the screen, removed on the screen), sets a value back to
-the file's, and undoes all changes to a source. The header's scope hides the sources and namespaces behind a wall
+the file's, and undoes all changes to a source. "Export the changes as TOML" gives the changed and added sources,
+merged with the file, as `[[source]]` blocks to put in place of the same sources in the file; after that, "All back
+to TOML" on the screen drops the changes.
+
+After each source of a full run (not with `--namespace` or `--dry-run`) kurag-sync also reports its files: ok,
+no text (mostly scans, which need OCR), failed, or skipped (in no namespace folder). The page shows the counts per
+source and the files, failed and empty first. The header's scope hides the sources and namespaces behind a wall
 (`walls`) unless that wall is picked. This hides only: one login sees every scope.
 
 ### The sources file

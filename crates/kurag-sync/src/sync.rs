@@ -554,7 +554,24 @@ impl Rag {
 
     /// Sends the sources of the file (`PUT /sources`) and gets back the screen's changes to them.
     pub fn sources(&self, body: &Value) -> Result<Map<String, Value>, Fail> {
-        let url = format!("{}/sources", self.url);
+        let v = self.put("/sources", body)?;
+        Ok(v.get("overrides")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// What one source's files gave in this run (`PUT /sources/<name>/files`), for the screen.
+    fn report_files(&self, name: &str, complete: bool, files: Vec<Value>) -> Result<(), Fail> {
+        self.put(
+            &format!("/sources/{name}/files"),
+            &json!({"complete": complete, "files": files}),
+        )
+        .map(|_| ())
+    }
+
+    fn put(&self, path: &str, body: &Value) -> Result<Value, Fail> {
+        let url = format!("{}{path}", self.url);
         let r = self
             .http
             .put(&url)
@@ -571,11 +588,7 @@ impl Rag {
                 text.chars().take(200).collect::<String>()
             )));
         }
-        let v: Value = serde_json::from_str(&text).map_err(|e| Fail::Http(format!("{url}: {e}")))?;
-        Ok(v.get("overrides")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default())
+        serde_json::from_str(&text).map_err(|e| Fail::Http(format!("{url}: {e}")))
     }
 
     fn upsert(&self, ns: &str, docs: &[Value]) -> Result<(), Fail> {
@@ -733,6 +746,20 @@ fn text_settings(label: &str, words: &Words) -> String {
     sha256_hex(&format!("{label}\0{}\0{}\0{CHUNKS_FORMAT}", words.intro, words.source))
 }
 
+/// One file in a source's report: ok with its parts, or empty when it gave no text (a scanned PDF, an empty file).
+fn file_report(rel: &str, ns: &str, parts: usize, opened: bool) -> Value {
+    if parts == 0 {
+        let reason = if rel.to_lowercase().ends_with(".pdf") {
+            "no text layer (a scan: needs OCR)"
+        } else {
+            "no text"
+        };
+        json!({"path": rel, "namespace": ns, "status": "empty", "parts": 0, "opened": opened, "reason": reason})
+    } else {
+        json!({"path": rel, "namespace": ns, "status": "ok", "parts": parts, "opened": opened})
+    }
+}
+
 fn label_of(src: &Table) -> String {
     match s(src, "label") {
         Some(l) => l.to_string(),
@@ -856,7 +883,16 @@ pub fn run(
                 (files, Box::new(move |_: &str| Some(ns.clone())))
             }
         };
+        // what each file gave, for the screen (sent after the source, on full runs only)
+        let mut report: Vec<Value> = Vec::new();
+        let reporting = !a.dry && a.under.is_none();
         let unmapped: Vec<&String> = files.keys().filter(|r| ns_of(r).is_none()).collect();
+        if reporting {
+            report.extend(unmapped.iter().map(|r| {
+                json!({"path": r, "status": "skipped",
+                "reason": "in no namespace folder"})
+            }));
+        }
         if let Some(first) = unmapped.first() {
             log(&format!(
                 "{name}: {} file(s) outside every namespace folder, skipped (e.g. {first})",
@@ -949,6 +985,9 @@ pub fn run(
             let Ok(meta) = std::fs::metadata(path) else {
                 errors += 1;
                 log(&format!("{}: cannot be read", path.display()));
+                if reporting {
+                    report.push(json!({"path": rel, "namespace": ns, "status": "failed", "reason": "cannot be read"}));
+                }
                 continue;
             };
             let mtime_ns = {
@@ -959,17 +998,30 @@ pub fn run(
             let fkey = format!("{prefix}{rel}");
             if file_stamps.get(&fkey) == Some(&stamp) {
                 // unchanged since it was last sent: not even opened
-                seen.extend(parts_by_file.get(rel).cloned().unwrap_or_default());
+                let parts = parts_by_file.get(rel).cloned().unwrap_or_default();
+                if reporting {
+                    report.push(file_report(rel, &ns, parts.len(), false));
+                }
+                seen.extend(parts);
                 stamps.insert(fkey, stamp);
                 continue;
             }
             let Some(text) = read_text(path, &paths.cache) else {
                 errors += 1;
+                if reporting {
+                    report.push(json!({"path": rel, "namespace": ns, "status": "failed", "opened": true,
+                        "reason": "could not be read (kurag-sync's log says why)"}));
+                }
                 seen.extend(parts_by_file.get(rel).cloned().unwrap_or_default());
                 continue;
             };
             stamps.insert(fkey, stamp);
-            for (part, ptext) in parts_of(rel, &text, words, &label) {
+            let file_parts = parts_of(rel, &text, words, &label);
+            if reporting {
+                let n = if text.trim().is_empty() { 0 } else { file_parts.len() };
+                report.push(file_report(rel, &ns, n, true));
+            }
+            for (part, ptext) in file_parts {
                 let key = format!("{prefix}{part}");
                 seen.insert(key.clone());
                 let sha = part_sha(&ptext);
@@ -995,6 +1047,9 @@ pub fn run(
             }
         }
         flush(&mut pending, &mut state, &mut errors)?;
+        if reporting && let Err(Fail::Http(e) | Fail::Net(e)) = rag.report_files(&name, !stopped, report) {
+            log(&format!("{name}: report of its files not sent: {e}"));
+        }
         // files not reached before the time limit are not gone: delete only after a run that saw every file
         let gone: Vec<String> = if stopped {
             vec![]

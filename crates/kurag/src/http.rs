@@ -101,6 +101,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/rebuild", post(rebuild))
         .route("/sources", get(sources_view).put(sources_base))
         .route("/sources/{name}", put(source_override).delete(source_reset))
+        .route("/sources/{name}/files", get(source_files).put(source_files_report))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     #[allow(unused_mut)]
     let mut routes = Router::new().route("/health", get(health)).merge(api);
@@ -139,6 +140,49 @@ pub(crate) async fn source_reset(State(app): S, Path(name): Path<String>) -> Ans
     blocking(move || {
         app.sources.set_override(&name, &json!({})).map_err(unprocessable)?;
         Ok(Json(app.sources.view()?))
+    })
+    .await
+}
+
+/// kurag-sync's report of one source's files after a run.
+async fn source_files_report(State(app): S, Path(name): Path<String>, Json(body): Json<Value>) -> Answer<Value> {
+    blocking(move || {
+        let n = app.sources.set_files(&name, &body).map_err(unprocessable)?;
+        Ok(Json(json!({"files": n})))
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct FilesQuery {
+    status: Option<String>,
+    q: Option<String>,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "hundred")]
+    limit: usize,
+}
+
+fn hundred() -> usize {
+    100
+}
+
+/// One source's files as last reported: failed and empty first.
+pub(crate) async fn source_files(
+    State(app): S,
+    Path(name): Path<String>,
+    axum::extract::Query(p): axum::extract::Query<FilesQuery>,
+) -> Answer<Value> {
+    blocking(move || {
+        let status = p.status.filter(|s| !s.is_empty());
+        let q = p.q.filter(|s| !s.is_empty());
+        Ok(Json(app.sources.files(
+            &name,
+            status.as_deref(),
+            q.as_deref(),
+            p.offset,
+            p.limit.clamp(1, 1000),
+        )?))
     })
     .await
 }

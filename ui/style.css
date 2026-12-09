@@ -1,13 +1,13 @@
 :root {
   --bg: #fafaf8; --panel: #fff; --fg: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc; --node: #f2f1ec; --accent: #2f6f8f;
-  --warn: #8a5a00;
+  --warn: #8a5a00; --ok: #1e7a3c; --bad: #a32020;
   --head: 44px; --foot: 28px; --bar: 0px;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #161615; --panel: #1f1f1d; --fg: #ecebe6; --muted: #9c9b95; --line: #34332f; --node: #2a2a27; --accent: #6fb3d2;
-    --warn: #e0b34f;
+    --warn: #e0b34f; --ok: #6fd18f; --bad: #ff8a8a;
     color-scheme: dark;
   }
 }
@@ -84,6 +84,14 @@ table.keys tr.from-screen td:nth-child(2), table.keys tr.from-removed td:nth-chi
 table.keys .edit { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
 table.keys textarea { font: 12px/1.4 ui-monospace, monospace; width: min(420px, 100%); background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
 td button { font-size: 12px; }
+.chip.st-ok { color: var(--ok); } .chip.st-empty { color: var(--warn); } .chip.st-failed { color: var(--bad); }
+pre.toml { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow-x: auto; font: 12px/1.5 ui-monospace, monospace; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px; }
+.toolbar input { font: inherit; padding: 3px 6px; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); }
+.seg button { border: 0; border-radius: 0; background: none; color: var(--muted); padding: 3px 10px; font-size: 12px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--node); color: var(--fg); font-weight: 600; }
 
 /* ---------- the graph page: fills the space between header, footer and menu ---------- */
 main.full { max-width: none; padding: 0; height: calc(100vh - var(--head) - var(--foot) - var(--bar)); display: flex; flex-direction: column; }

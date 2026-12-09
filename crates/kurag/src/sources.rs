@@ -4,6 +4,9 @@
 //! `DATA_DIR/server.db`: the last sources sent (the base, to show which value comes from the TOML) and one override
 //! per source name, a JSON object of keys: a value sets the key, null removes it. An override for a name that is not
 //! in the base is a source added on the screen.
+//!
+//! After each source of a run, kurag-sync also reports its files (`PUT /sources/<name>/files`): what each file gave
+//! (ok, empty: no text, failed: not read, skipped: in no namespace folder), kept per file with when it was last read.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -44,7 +47,11 @@ impl Sources {
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
              CREATE TABLE IF NOT EXISTS sources_base (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL, at REAL NOT NULL);
-             CREATE TABLE IF NOT EXISTS source_override (name TEXT PRIMARY KEY, body TEXT NOT NULL, at REAL NOT NULL);",
+             CREATE TABLE IF NOT EXISTS source_override (name TEXT PRIMARY KEY, body TEXT NOT NULL, at REAL NOT NULL);
+             CREATE TABLE IF NOT EXISTS source_files (source TEXT NOT NULL, path TEXT NOT NULL, namespace TEXT,
+               status TEXT NOT NULL, parts INTEGER NOT NULL DEFAULT 0, reason TEXT, read_at REAL, seen_at REAL NOT NULL,
+               PRIMARY KEY (source, path));
+             CREATE TABLE IF NOT EXISTS source_reports (source TEXT PRIMARY KEY, at REAL NOT NULL, complete INTEGER NOT NULL);",
         )?;
         Ok(Sources { db: Mutex::new(db) })
     }
@@ -119,6 +126,106 @@ impl Sources {
         Ok(())
     }
 
+    /// kurag-sync's report of one source's files: `{"complete": true, "files": [{"path", "namespace", "status",
+    /// "parts", "reason", "opened"}]}`. A file that was opened gets a new read time; the others keep theirs. A
+    /// complete report (every file seen, not stopped by max_minutes) drops the files it no longer lists.
+    pub fn set_files(&self, name: &str, body: &Value) -> Result<usize, String> {
+        if !valid_name(name) {
+            return Err("a source name is letters, digits, _ . -".into());
+        }
+        let files = body
+            .get("files")
+            .and_then(Value::as_array)
+            .ok_or("files must be a list")?;
+        let complete = body.get("complete").and_then(Value::as_bool).unwrap_or(false);
+        let t = now();
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(|e| format!("database: {e}"))?;
+        {
+            let mut put = tx
+                .prepare(
+                    "INSERT INTO source_files (source, path, namespace, status, parts, reason, read_at, seen_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(source, path) DO UPDATE SET namespace = excluded.namespace, status = excluded.status,
+                       parts = excluded.parts, reason = excluded.reason,
+                       read_at = COALESCE(excluded.read_at, source_files.read_at), seen_at = excluded.seen_at",
+                )
+                .map_err(|e| format!("database: {e}"))?;
+            for f in files {
+                let path = f.get("path").and_then(Value::as_str).ok_or("every file needs a path")?;
+                let status = f.get("status").and_then(Value::as_str).unwrap_or("ok");
+                if !["ok", "empty", "failed", "skipped"].contains(&status) {
+                    return Err(format!("{path}: status is ok, empty, failed or skipped"));
+                }
+                let opened = f.get("opened").and_then(Value::as_bool).unwrap_or(false);
+                put.execute(params![
+                    name,
+                    path,
+                    f.get("namespace").and_then(Value::as_str),
+                    status,
+                    f.get("parts").and_then(Value::as_i64).unwrap_or(0),
+                    f.get("reason").and_then(Value::as_str),
+                    opened.then_some(t),
+                    t
+                ])
+                .map_err(|e| format!("database: {e}"))?;
+            }
+            if complete {
+                tx.execute(
+                    "DELETE FROM source_files WHERE source = ?1 AND seen_at < ?2",
+                    params![name, t],
+                )
+                .map_err(|e| format!("database: {e}"))?;
+            }
+            tx.execute(
+                "INSERT INTO source_reports (source, at, complete) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(source) DO UPDATE SET at = excluded.at, complete = excluded.complete",
+                params![name, t, complete],
+            )
+            .map_err(|e| format!("database: {e}"))?;
+        }
+        tx.commit().map_err(|e| format!("database: {e}"))?;
+        Ok(files.len())
+    }
+
+    /// One source's files, the failed and empty first: `status` and `q` (part of the path) narrow them.
+    pub fn files(
+        &self,
+        name: &str,
+        status: Option<&str>,
+        q: Option<&str>,
+        offset: usize,
+        limit: usize,
+    ) -> rusqlite::Result<Value> {
+        let db = self.db.lock().unwrap();
+        let like = format!(
+            "%{}%",
+            q.unwrap_or("")
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        let filter = "source = ?1 AND (?2 IS NULL OR status = ?2) AND path LIKE ?3 ESCAPE '\\'";
+        let total: i64 = db.query_row(
+            &format!("SELECT count(*) FROM source_files WHERE {filter}"),
+            params![name, status, like],
+            |r| r.get(0),
+        )?;
+        let mut stmt = db.prepare(&format!(
+            "SELECT path, namespace, status, parts, reason, read_at, seen_at FROM source_files WHERE {filter}
+             ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'empty' THEN 1 WHEN 'skipped' THEN 2 ELSE 3 END, path
+             LIMIT ?4 OFFSET ?5"
+        ))?;
+        let rows = stmt
+            .query_map(params![name, status, like, limit as i64, offset as i64], |r| {
+                Ok(json!({"path": r.get::<_, String>(0)?, "namespace": r.get::<_, Option<String>>(1)?,
+                    "status": r.get::<_, String>(2)?, "parts": r.get::<_, i64>(3)?, "reason": r.get::<_, Option<String>>(4)?,
+                    "read_at": r.get::<_, Option<f64>>(5)?, "seen_at": r.get::<_, f64>(6)?}))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"total": total, "files": rows}))
+    }
+
     /// The base, the overrides, and every source with each key's value and where it comes from.
     pub fn view(&self) -> rusqlite::Result<Value> {
         let db = self.db.lock().unwrap();
@@ -132,6 +239,23 @@ impl Sources {
             if let Ok(Value::Object(m)) = serde_json::from_str(&body) {
                 over.push((name, m, at));
             }
+        }
+        // per source: files by status, and the last report
+        let mut counts: HashMap<String, Map<String, Value>> = HashMap::new();
+        let mut stmt = db.prepare("SELECT source, status, count(*) FROM source_files GROUP BY source, status")?;
+        for row in stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        })? {
+            let (src, status, n) = row?;
+            counts.entry(src).or_default().insert(status, json!(n));
+        }
+        let mut reports: HashMap<String, Value> = HashMap::new();
+        let mut stmt = db.prepare("SELECT source, at, complete FROM source_reports")?;
+        for row in stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, bool>(2)?))
+        })? {
+            let (src, at, complete) = row?;
+            reports.insert(src, json!({"at": at, "complete": complete}));
         }
         let walls: Vec<String> = base
             .as_ref()
@@ -162,6 +286,11 @@ impl Sources {
             if !seen.contains(name) {
                 out.push(describe(name, None, Some(m), Some(*a), &walls));
             }
+        }
+        for s in out.iter_mut() {
+            let name = s["name"].as_str().unwrap_or("").to_string();
+            s["files"] = json!(counts.remove(&name).unwrap_or_default());
+            s["report"] = reports.remove(&name).unwrap_or(Value::Null);
         }
         Ok(json!({"base_at": base_at, "walls": walls, "sources": out, "overrides": overrides}))
     }
@@ -290,6 +419,35 @@ mod tests {
         // an empty override is a reset
         s.set_override("docs", &json!({})).unwrap();
         assert_eq!(s.view().unwrap()["sources"][0]["changed"], false);
+        // file reports: a complete one drops what it no longer lists; read times stay for files not opened
+        s.set_files(
+            "docs",
+            &json!({"complete": true, "files": [
+            {"path": "a.md", "namespace": "it.docs", "status": "ok", "parts": 2, "opened": true},
+            {"path": "b.pdf", "namespace": "it.docs", "status": "empty", "parts": 0, "opened": true},
+            {"path": "c.pdf", "status": "failed", "reason": "pdftotext failed", "opened": true}]}),
+        )
+        .unwrap();
+        s.set_files(
+            "docs",
+            &json!({"complete": true, "files": [
+            {"path": "a.md", "namespace": "it.docs", "status": "ok", "parts": 2},
+            {"path": "b.pdf", "namespace": "it.docs", "status": "empty"}]}),
+        )
+        .unwrap();
+        let f = s.files("docs", None, None, 0, 10).unwrap();
+        assert_eq!(f["total"], 2);
+        assert_eq!(f["files"][0]["path"], "b.pdf"); // empty before ok
+        assert!(f["files"][1]["read_at"].is_number());
+        assert_eq!(s.files("docs", Some("ok"), Some("a."), 0, 10).unwrap()["total"], 1);
+        assert_eq!(s.files("docs", None, Some("%"), 0, 10).unwrap()["total"], 0);
+        assert!(
+            s.set_files("docs", &json!({"files": [{"path": "x", "status": "bad"}]}))
+                .is_err()
+        );
+        let v = s.view().unwrap();
+        assert_eq!(v["sources"][0]["files"], json!({"empty": 1, "ok": 1}));
+        assert_eq!(v["sources"][0]["report"]["complete"], true);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

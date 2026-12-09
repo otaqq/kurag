@@ -50,6 +50,13 @@ const MSG = {
     addKey: "Add a key", keyName: "key", valueJson: "value (JSON: \"text\", 3, true, [\"a\"], {\"k\": \"v\"}; else text)",
     notFound: "No such source.", lastChange: (t) => `Changed here: ${t}`, back: "All sources",
     mapN: (n) => `${n} in map`,
+    colFiles: "Files", files: "Files", st_ok: "ok", st_empty: "no text", st_failed: "failed", st_skipped: "skipped", st_all: "all",
+    filesHelp: "What each file gave in kurag-sync's last run of this source: no text is mostly scans (they need OCR); skipped files are in no namespace folder. Hover a row for the reason.",
+    noReport: "No report yet: kurag-sync sends one after each full run of this source.",
+    reportAt: (t, c) => `Last report: ${t}${c ? "" : " (stopped by max_minutes: the files not reached keep their last state)"}`,
+    filterPath: "part of the path", more: "more", colPath: "Path", colParts: "Parts", colRead: "Last read",
+    exportToml: "Export the changes as TOML", exportHelp: "The sources changed or added here, merged with the file, as [[source]] blocks: put them in place of the same sources in the sources file (or sources.local.toml), then undo the changes here with “All back to TOML”.",
+    copy: "Copy", copied: "Copied", nothingChanged: "Nothing is changed here.",
   },
   ja: {
     g_find: "探す", g_knowledge: "知識", g_run: "動かす",
@@ -88,6 +95,13 @@ const MSG = {
     addKey: "key を足す", keyName: "key", valueJson: "値（JSON: \"文字\", 3, true, [\"a\"], {\"k\": \"v\"}。それ以外は文字として）",
     notFound: "その情報源はありません。", lastChange: (t) => `ここで変えた時刻: ${t}`, back: "情報源の一覧",
     mapN: (n) => `map に ${n}`,
+    colFiles: "ファイル", files: "ファイル", st_ok: "読めた", st_empty: "文字なし", st_failed: "失敗", st_skipped: "対象外", st_all: "全部",
+    filesHelp: "kurag-sync がこの情報源を最後に読んだときの、ファイルごとの結果。文字なしはほとんどがスキャン（OCR が要る）。対象外は、どの棚のフォルダにも入っていないファイル。行にマウスを乗せると理由が出ます。",
+    noReport: "まだ報告がありません。kurag-sync は、この情報源を全部読んだ run のたびに送ります。",
+    reportAt: (t, c) => `最後の報告: ${t}${c ? "" : "（max_minutes で止まった: 届かなかったファイルは前の状態のまま）"}`,
+    filterPath: "path の一部", more: "続き", colPath: "path", colParts: "部分", colRead: "最後に読んだ時刻",
+    exportToml: "変更を TOML で書き出す", exportHelp: "ここで変えた・足した情報源を、ファイルの値と重ねて [[source]] の形で出します。情報源のファイル（か sources.local.toml）の同じ情報源と置き換えてから、ここの「全部 TOML に戻す」で変更を取り消します。",
+    copy: "コピー", copied: "コピーしました", nothingChanged: "ここで変えたものはありません。",
   },
 };
 
@@ -174,6 +188,78 @@ const show = (v) => v === undefined || v === null ? "" : typeof v === "string" ?
 const schedule = (v) => v.cron ? `cron ${v.cron}` : v.every ? `every ${v.every}` : v.at ? `at ${show(v.at)}` : "";
 const shelf = (v) => v.namespace ? show(v.namespace) : v.map && typeof v.map === "object" ? t("mapN", Object.keys(v.map).length) : v.prefix ? v.prefix + "*" : "";
 
+// ---- TOML: the changed sources as [[source]] blocks (strings, numbers, booleans, arrays, tables)
+const tkey = (k) => /^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k);
+const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+function tval(v) {
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) return "[" + v.map(tval).join(", ") + "]";
+  if (isObj(v)) return "{ " + Object.entries(v).map(([k, x]) => `${tkey(k)} = ${tval(x)}`).join(", ") + " }";
+  return '""';
+}
+function toToml(src) {
+  const out = [];
+  for (const s of src.sources.filter(x => x.changed)) {
+    const over = src.overrides[s.name] || {};
+    const set = Object.keys(over).filter(k => over[k] !== null), gone = Object.keys(over).filter(k => over[k] === null);
+    out.push(`# ${s.name}: ${s.in_toml ? "changed" : "added"} on kurag's screen` + (set.length ? `; set ${set.join(", ")}` : "") + (gone.length ? `; removed ${gone.join(", ")}` : ""));
+    out.push("[[source]]");
+    const v = { name: s.name, ...s.values };
+    const tables = Object.entries(v).filter(([, x]) => isObj(x));
+    for (const [k, x] of Object.entries(v)) if (!isObj(x)) out.push(`${tkey(k)} = ${tval(x)}`);
+    for (const [k, x] of tables) {
+      out.push(`[source.${tkey(k)}]`);
+      for (const [kk, xx] of Object.entries(x)) out.push(`${tkey(kk)} = ${tval(xx)}`);
+    }
+    out.push("");
+  }
+  return out.join("\n");
+}
+
+const STATUS = ["failed", "empty", "skipped", "ok"];
+function FileCounts({ files }) {
+  const n = files || {};
+  return html`${STATUS.filter(st => n[st]).map(st => html`<span class=${"chip st-" + st}>${t("st_" + st)} ${fmt(n[st])}</span> `)}`;
+}
+
+function Export({ src }) {
+  const [open, setOpen] = useState(false), [done, setDone] = useState(false);
+  const text = toToml(src);
+  return html`<h2>${t("exportToml")}</h2>
+    <p class="help">${t("exportHelp")}</p>
+    ${!text ? html`<p class="empty">${t("nothingChanged")}</p>`
+      : !open ? html`<button onClick=${() => setOpen(true)}>${t("exportToml")}</button>`
+      : html`<p><button onClick=${() => navigator.clipboard.writeText(text).then(() => setDone(true))}>${done ? t("copied") : t("copy")}</button></p>
+        <pre class="toml">${text}</pre>`}`;
+}
+
+function Files({ name, report, counts }) {
+  const [st, setSt] = useState(""), [q, setQ] = useState(""), [d, setD] = useState({ total: 0, files: [] }), [err, setErr] = useState(null);
+  const load = (offset) => get(`ui/sources/${encodeURIComponent(name)}/files?` + new URLSearchParams({ status: st, q, offset, limit: 200 }))
+    .then(r => setD(x => ({ total: r.total, files: offset ? [...x.files, ...r.files] : r.files })), e => setErr(e.message));
+  useEffect(() => { load(0); }, [name, st, q, report && report.at]);
+  if (!report) return html`<h2>${t("files")}</h2><p class="empty">${t("noReport")}</p>`;
+  return html`<h2>${t("files")}</h2>
+    <p class="help">${t("filesHelp")}</p>
+    <p class="help">${t("reportAt", when(report.at), report.complete)}</p>
+    <div class="toolbar">
+      <span class="seg">${["", ...STATUS].map(x => html`<button class=${x === st ? "on" : ""} onClick=${() => setSt(x)}>
+        ${t("st_" + (x || "all"))}${x ? ` ${fmt((counts || {})[x] || 0)}` : ""}</button>`)}</span>
+      <input type="search" placeholder=${t("filterPath")} value=${q} onInput=${e => setQ(e.target.value)} />
+      <span class="muted">${fmt(d.total)}</span>
+    </div>
+    ${err ? html`<p class="warn">${err}</p>` : null}
+    <div class="scroll"><table>
+      <thead><tr><th>${t("colPath")}</th><th>${t("colShelf")}</th><th></th><th class="num">${t("colParts")}</th><th>${t("colRead")}</th></tr></thead>
+      <tbody>${d.files.map(f => html`<tr title=${f.reason || ""}>
+        <td class="wrap"><code>${f.path}</code></td><td>${f.namespace || ""}</td>
+        <td><span class=${"chip st-" + f.status}>${t("st_" + f.status)}</span></td>
+        <td class="num">${f.parts}</td><td>${when(f.read_at)}</td></tr>`)}</tbody>
+    </table></div>
+    ${d.files.length < d.total ? html`<p><button onClick=${() => load(d.files.length)}>${t("more")}</button></p>` : null}`;
+}
+
 function Sources({ src, onSrc }) {
   const [name, setName] = useState(""), [type, setType] = useState("dir"), [err, setErr] = useState(null);
   const list = src.sources.filter(s => inScope(s.wall));
@@ -188,12 +274,13 @@ function Sources({ src, onSrc }) {
     <p class="help">${src.base_at ? t("baseAt", when(src.base_at)) : html`<span class="warn">${t("noBase")}</span>`}</p>
     ${list.length ? html`<div class="scroll"><table>
       <thead><tr><th>${t("colName")}</th><th>${t("colType")}</th><th>${t("colKind")}</th><th>${t("colLabel")}</th>
-        <th>${t("colSchedule")}</th><th>${t("colShelf")}</th><th>${t("colEnabled")}</th><th>${t("colChanged")}</th></tr></thead>
+        <th>${t("colSchedule")}</th><th>${t("colShelf")}</th><th>${t("colEnabled")}</th><th>${t("colFiles")}</th><th>${t("colChanged")}</th></tr></thead>
       <tbody>${list.map(s => html`<tr class=${s.values.enabled === false ? "off" : ""}>
         <td><a href=${"#/sources/" + encodeURIComponent(s.name)}>${s.name}</a>${s.wall ? html` <span class="chip">${t("wall")} ${s.wall}</span>` : null}</td>
         <td>${show(s.values.type)}</td><td>${show(s.values.kind)}</td><td class="wrap">${show(s.values.label)}</td>
         <td>${schedule(s.values)}</td><td>${shelf(s.values)}</td>
         <td>${s.values.enabled === false ? t("no") : t("yes")}</td>
+        <td><${FileCounts} files=${s.files} /></td>
         <td>${!s.in_toml ? html`<span class="chip on">${t("addedHere")}</span>` : s.changed ? html`<span class="chip on">${t("onScreen")}</span>` : null}</td>
       </tr>`)}</tbody></table></div>` : null}
     ${hidden ? html`<p class="help">${t("hiddenN", hidden)}</p>` : null}
@@ -203,7 +290,8 @@ function Sources({ src, onSrc }) {
       <select value=${type} onChange=${e => setType(e.target.value)}>${["dir", "git", "shelf", "shelves"].map(x => html`<option>${x}</option>`)}</select>
       <button>${t("add")}</button>
       ${err ? html`<span class="warn">${err}</span>` : null}
-    </form>`;
+    </form>
+    <${Export} src=${{ ...src, sources: list }} />`;
 }
 
 // One key: shown, or edited in place (text for text, a box for true/false, JSON for the rest)
@@ -272,7 +360,8 @@ function Source({ src, name, onSrc }) {
       <input class="grow" placeholder=${t("valueJson")} value=${nv} onInput=${e => setNv(e.target.value)} required />
       <button>${t("add")}</button>
     </form>
-    ${s.changed || !s.in_toml ? html`<p><button onClick=${reset}>${s.in_toml ? t("resetAll") : t("deleteSource")}</button></p>` : null}`;
+    ${s.changed || !s.in_toml ? html`<p><button onClick=${reset}>${s.in_toml ? t("resetAll") : t("deleteSource")}</button></p>` : null}
+    <${Files} name=${name} report=${s.report} counts=${s.files} />`;
 }
 
 function Footer({ ns }) {

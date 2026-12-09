@@ -21,6 +21,8 @@ Every route but `/health` (and the graph view under `/ui`, which has its own log
 | `PUT /sources` | kurag-sync sends its sources file; the answer is the same as `GET /sources` |
 | `PUT /sources/<name>` | replace the screen's changes to one source |
 | `DELETE /sources/<name>` | drop the screen's changes to one source (back to the file) |
+| `PUT /sources/<name>/files` | kurag-sync reports what each file of a source gave in a run |
+| `GET /sources/<name>/files` | a source's files as last reported, failed and empty first |
 
 ## Namespaces and ids
 
@@ -208,6 +210,18 @@ screen: each source's merged `values`, and per key its value, the file's value a
 `name` cannot be set; `enabled` is true, false or null; a source that is not in the file needs a `type`
 (`git`, `dir`, `shelf`, `shelves`). Answers as `GET /sources`.
 
+`PUT /sources/<name>/files` (kurag-sync, after each source of a full run, not with `--namespace` or `--dry-run`):
+`{"complete": true, "files": [{"path": "a.pdf", "namespace": "it.docs", "status": "empty", "parts": 0, "reason":
+"...", "opened": true}]}`. `status` is `ok` (gave parts), `empty` (no text: a scan, an empty file), `failed` (not
+read) or `skipped` (in no namespace folder of a shelf source). A file that was `opened` gets a new read time; the
+others keep theirs. `complete` is false when `max_minutes` stopped the source: files not reached keep their last
+state; a complete report drops the files it no longer lists. Answer: `{"files": 3}`.
+
+`GET /sources/<name>/files?status=empty&q=part&offset=0&limit=100` (limit 1..1000): `{"total": 12, "files":
+[{"path", "namespace", "status", "parts", "reason", "read_at", "seen_at"}]}`, failed first, then empty, skipped,
+ok, by path; `q` is a part of the path. `GET /sources` gives per source `files` (counts by status) and `report`
+(`{"at", "complete"}` of the last report).
+
 ## Errors
 
 Errors are `{"detail": "message"}` with:
@@ -228,5 +242,5 @@ With `UI_PASSWORD` set, `/ui` serves a read-only browser view (Basic login with 
 pages are addressed as `/ui#/<page>/<id>` (for example `/ui#/graph/<ns>`). The graph page shows search, hub
 sections, sections linked to one and the text of a section. Its JSON routes (`/ui/namespaces`, `/ui/search/<ns>`,
 `/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`) are for that page and may change between versions. The
-sources page uses `/ui/sources` and `/ui/sources/<name>`, which are `GET /sources`, `PUT` and `DELETE
-/sources/<name>` behind the page's login.
+sources page uses `/ui/sources`, `/ui/sources/<name>` and `/ui/sources/<name>/files`, which are `GET /sources`, `PUT`
+and `DELETE /sources/<name>` and `GET /sources/<name>/files` behind the page's login.

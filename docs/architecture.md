@@ -330,16 +330,26 @@ sequenceDiagram
   S->>K: PUT /sources (sources.toml + .local, as JSON)
   K-->>S: overrides {name: {key: value | null}}
   S->>S: lay them over the file, then run
+  S->>K: PUT /sources/<name>/files (after each source of a full run)
   U->>K: GET /ui/sources
   U->>K: PUT /ui/sources/<name> (keys) or DELETE (back to the file)
 ```
 
-The server keeps two tables in `DATA_DIR/server.db` (a file, so it is never taken for a namespace folder):
-`sources_base` (the last sources kurag-sync sent, one row) and `source_override` (one JSON object per source name).
+The server keeps its tables in `DATA_DIR/server.db` (a file, so it is never taken for a namespace folder):
+`sources_base` (the last sources kurag-sync sent, one row), `source_override` (one JSON object per source name),
+`source_files` (per source and file: namespace, status, parts, reason, last read, last seen) and `source_reports`
+(per source: when it last reported, and whether the report was complete).
 Only kurag-sync reads files, so the server cannot check a path or a folder; it checks names, keys, `enabled` and
 that a new source has a type kurag-sync reads. kurag-sync applies the changes before its own checks, so a change
 that kurag-sync refuses (a namespace across a wall, a bad schedule) fails there, as it would in the file.
 serde_json keeps key order (`preserve_order`) on both sides, because a `[source.map]` is read in its order.
+
+A file report lists every file of the source, opened or not, because only a full list tells which files are gone;
+each file is one JSON object of about 100-200 bytes (path, namespace, status). "Empty" is decided by the text (blank after reading), or,
+for a file not opened again, by its part count in kurag-sync's state.
+
+The TOML export is written in the page (`toToml` in `ui/app.mjs`): strings, numbers, booleans and arrays inline,
+an object value as a `[source.<key>]` table, deeper objects as inline tables.
 
 The editor shows text values as text, true/false as a box, and the rest as JSON. Saving the file's own value, or
 "Back to TOML", drops that key from the changes, so the changes stay the smallest set.
