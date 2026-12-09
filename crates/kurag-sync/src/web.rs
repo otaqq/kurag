@@ -116,16 +116,16 @@ fn tag_texts(xml: &str, tag: &str) -> Vec<String> {
     out
 }
 
+/// A link as an absolute URL, relative ones (`/post/`, as some Atom feeds write them) against the page they came from.
+pub fn absolute(base: &str, link: &str) -> Option<String> {
+    reqwest::Url::parse(base).ok()?.join(link).ok().map(String::from)
+}
+
 /// The pages of a feed: RSS `<item><link>`, Atom `<entry><link href>` (rel alternate or none).
 pub fn feed_links(xml: &str) -> Vec<String> {
     let mut out = Vec::new();
     for item in tag_texts(xml, "item") {
-        out.extend(
-            tag_texts(&item, "link")
-                .into_iter()
-                .filter(|l| l.starts_with("http"))
-                .take(1),
-        );
+        out.extend(tag_texts(&item, "link").into_iter().filter(|l| !l.is_empty()).take(1));
     }
     for entry in tag_texts(xml, "entry") {
         let mut from = 0;
@@ -433,6 +433,8 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
         }
         r.text().map_err(|e| format!("{u}: {e}"))
     };
+    // a list that could not be read this run: what it named before is not taken as gone
+    let mut partial = false;
     // a feed that lists its whole past: its newest items only (feeds list the newest first)
     let newest = src
         .get("newest")
@@ -443,10 +445,14 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
             Ok(x) => urls.extend(
                 feed_links(&x)
                     .into_iter()
+                    .filter_map(|l| absolute(&f, &l))
                     .take(newest.unwrap_or(usize::MAX))
                     .map(Page::plain),
             ),
-            Err(e) => log(&format!("{name}: feed not read: {e}")),
+            Err(e) => {
+                partial = true;
+                log(&format!("{name}: feed not read: {e}"))
+            }
         }
     }
     if let Some(t) = src.get("papers").and_then(toml::Value::as_table) {
@@ -475,14 +481,20 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
                     for sub in locs {
                         match get(&sub) {
                             Ok(y) => urls.extend(tag_texts(&y, "loc").into_iter().map(Page::plain)),
-                            Err(e) => log(&format!("{name}: sitemap not read: {e}")),
+                            Err(e) => {
+                                partial = true;
+                                log(&format!("{name}: sitemap not read: {e}"))
+                            }
                         }
                     }
                 } else {
                     urls.extend(locs.into_iter().map(Page::plain));
                 }
             }
-            Err(e) => log(&format!("{name}: sitemap not read: {e}")),
+            Err(e) => {
+                partial = true;
+                log(&format!("{name}: sitemap not read: {e}"))
+            }
         }
     }
     let mut seen = Vec::new();
@@ -648,7 +660,7 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
     // pages the lists no longer name
     let named: std::collections::HashSet<&String> = urls.iter().map(|p| &p.url).collect();
     let dropped: Vec<String> = state.keys().filter(|u| !named.contains(u)).cloned().collect();
-    if delete_gone {
+    if delete_gone && !partial {
         for u in &dropped {
             if let Some(f) = state[u].get("file").and_then(Value::as_str) {
                 let _ = std::fs::remove_file(pages.join(f));
@@ -665,7 +677,13 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
             format!(
                 ", {} no longer named ({})",
                 dropped.len(),
-                if delete_gone { "removed" } else { "kept" }
+                if delete_gone && !partial {
+                    "removed"
+                } else if partial {
+                    "kept: a list was not read this run"
+                } else {
+                    "kept"
+                }
             )
         }
     ));
@@ -689,6 +707,16 @@ mod tests {
         assert_eq!(feed_links(rss), ["https://site/p1", "https://site/p2?a=1&b=2"]);
         let atom = r#"<feed><link href="https://site/"/><entry><link rel="replies" href="x"/><link href="https://site/e1"/></entry></feed>"#;
         assert_eq!(feed_links(atom), ["https://site/e1"]);
+        let rel = r#"<feed><entry><link href="/startup-program/" rel="alternate"/></entry></feed>"#;
+        let l = feed_links(rel);
+        assert_eq!(
+            absolute("https://sakana.example/feed.xml", &l[0]).as_deref(),
+            Some("https://sakana.example/startup-program/")
+        );
+        assert_eq!(
+            absolute("https://a.example/f.xml", "https://b.example/x").as_deref(),
+            Some("https://b.example/x")
+        );
         let map = "<urlset><url><loc> https://s/a </loc></url><url><loc>https://s/b</loc></url></urlset>";
         assert_eq!(tag_texts(map, "loc"), ["https://s/a", "https://s/b"]);
     }

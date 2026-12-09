@@ -249,7 +249,7 @@ page's HTML on stdin and writes Markdown on stdout, with the URL in `KURAG_URL`;
 intact on Japanese technical pages where others broke them (measured on 12 pages, 2026-12). Its front matter keeps
 `url:` and drops what changes on every fetch, so the page's URL and title are in the first chunk and an unchanged
 page stays unchanged. PDFs and plain text are kept as they are and read as other files. A failed fetch, an error of
-the command or an empty extraction keeps the last good copy. The pages are fetched in a dry run too (nothing is
+the command or an empty extraction keeps the last good copy. Relative links of a feed (some Atom feeds write `/post/`) are taken against the feed's URL. When a feed or a sitemap cannot be read in a run, the pages it named before are not taken as no longer named (`on_gone = "delete"` waits for a run that read every list). The pages are fetched in a dry run too (nothing is
 sent). Following links (crawling), pages that need JavaScript (a renderer) and keeping the knowledge without a copy
 ("reference") are not built yet.
 
