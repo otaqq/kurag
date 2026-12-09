@@ -161,7 +161,8 @@ offered outside it); kurag-sync takes a screen root only under a place.
 
 **Places** are what kurag-sync can see: `places = [...]` at the top of the sources file, or else the mount points of
 its machine or container (`/proc/self/mountinfo`), without `/` and the system's own (`/proc`, `/sys`, `/dev`,
-`/run`, `/etc`, `/boot`, `/tmp`, `/var`, `/usr` and below). In a container these are its volumes, so a new place is
+`/run`, `/etc`, `/boot`, `/tmp`, `/var`, `/usr` and below), and without the mount it works in (its folder, with the
+sources file, `.env` and the data) or one inside it. In a container these are its volumes, so a new place is
 a new mount (compose `volumes`), not a screen setting. Name `places` on a machine without a container, or to show
 fewer. Anyone with the screen's login can make any folder under a place a root.
 

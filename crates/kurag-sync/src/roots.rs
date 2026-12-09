@@ -3,7 +3,8 @@
 //! whose folders are shown only under that wall's scope.
 //!
 //! Places: what kurag-sync can see, under which the screen may add roots: `places` in the sources file, or else the
-//! mount points of this machine or container (`/proc/self/mountinfo`), without the system's own. kurag-sync sends
+//! mount points of this machine or container (`/proc/self/mountinfo`), without the system's own and the one it works
+//! in (its settings and `.env`). kurag-sync sends
 //! them with the sources, takes a screen root only under a place, and refuses a path the screen set outside every
 //! root. The screen opens folders one level at a time (the `folders` ask, [`list`]).
 
@@ -136,9 +137,23 @@ pub fn places(cfg: &Table) -> Vec<String> {
             .map(|p| if p.len() > 1 { p.trim_end_matches('/') } else { p }.to_string())
             .collect();
     }
+    // not the mount kurag-sync works in (its settings, .env and data), nor one inside it
+    let cwd = std::env::current_dir()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
     std::fs::read_to_string("/proc/self/mountinfo")
-        .map(|t| mount_points(&t).into_iter().filter(|p| Path::new(p).is_dir()).collect())
+        .map(|t| {
+            mount_points(&t)
+                .into_iter()
+                .filter(|p| !holds(p, &cwd) && !holds(&cwd, p) && Path::new(p).is_dir())
+                .collect()
+        })
         .unwrap_or_default()
+}
+
+/// True when folder `a` is `b` or holds it.
+fn holds(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (a == b || b.starts_with(&format!("{}/", a.trim_end_matches('/'))))
 }
 
 /// The data mount points of a mountinfo text: not `/` nor the system's, sorted, one per path.
@@ -263,6 +278,7 @@ mod tests {
         let info = "22 1 0:1 / / rw - ext4 x rw\n23 22 0:2 / /proc rw - proc p rw\n\
             24 22 0:3 / /data/a\\040b rw - nfs n rw\n25 22 0:4 / /data rw - nfs n rw\n26 22 0:5 / /data rw - nfs n rw\n";
         assert_eq!(mount_points(info), ["/data", "/data/a b"]);
+        assert!(holds("/app", "/app") && holds("/app", "/app/data") && !holds("/app", "/apps") && !holds("", "/a"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
