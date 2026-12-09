@@ -159,3 +159,8 @@ ul.val { list-style: none; margin: 0; padding: 0 0 0 1.2em; }
 td > ul.val { padding-left: 0; }
 ul.val li { margin: 1px 0; }
 ul.val code.k { font-weight: 600; }
+.tedit table { width: 100%; }
+.tedit td { vertical-align: top; }
+.tedit input.name { width: 18em; font: 12px ui-monospace, monospace; }
+.tedit .val-row { display: flex; gap: 4px; margin-bottom: 2px; }
+.tedit .val-row input { flex: 1; min-width: 20em; font: 12px ui-monospace, monospace; }

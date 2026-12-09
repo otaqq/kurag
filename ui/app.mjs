@@ -88,6 +88,8 @@ const MSG = {
     rootsHelp: "Sources set on this screen point only under these. The file's roots stay in the file; roots added here are kept on the server (and shown by Export as TOML).",
     fromFile: "file", fromScreen: "added here", addRoot: "Add a root",
     addRootHelp: "Open the places, choose one folder, then its wall. A folder that holds a walled root needs the same wall.",
+    filterRows: "part of a name or a value", shownOf: (a, b) => `${a} of ${b} shown`, addRow: "Add a row", removeRow: "Remove the row", addValue: "Add a value",
+    dupNames: (n) => `The same name twice: ${n}`,
     wallChoose: "Wall", wallPick: "— choose —", wallNone: "none (open)", chosenFolder: (p) => `Chosen: ${p}`,
     usePath: "Use as path", addPath: "Add to path", mapTo: "Map to a namespace…", folderNs: "Namespace of this folder…", fileNs: "Namespace of this file…",
     nsPlaceholder: "namespace (e.g. it.docs)", ok: "OK", filesN: (n) => `${n} files`,
@@ -183,6 +185,8 @@ const MSG = {
     rootsHelp: "この画面で設定する情報源は、この下だけを指せます。ファイルの roots はファイルに残り、ここで足した roots は server に残ります（TOML の書き出しにも出ます）。",
     fromFile: "ファイル", fromScreen: "ここで追加", addRoot: "root を足す",
     addRootHelp: "置き場所を開いてフォルダを 1 つ選び、壁を選びます。壁のある root を含むフォルダには、同じ壁が要ります。",
+    filterRows: "名前か値の一部", shownOf: (a, b) => `${b} 件のうち ${a} 件`, addRow: "行を足す", removeRow: "行を外す", addValue: "値を足す",
+    dupNames: (n) => `同じ名前が 2 つあります: ${n}`,
     wallChoose: "壁", wallPick: "— 選ぶ —", wallNone: "なし（壁の外）", chosenFolder: (p) => `選んだもの: ${p}`,
     usePath: "path にする", addPath: "path に足す", mapTo: "棚に割り当てる…", folderNs: "このフォルダの棚…", fileNs: "このファイルの棚…",
     nsPlaceholder: "棚（namespace。例: it.docs）", ok: "OK", filesN: (n) => `ファイル ${n}`,
@@ -749,6 +753,42 @@ function Val({ v }) {
   return html`<code>${show(v)}</code>`;
 }
 
+// A table of names to one or more strings (map: shelf → folders; folders, files: path → shelf)
+const isTable = (v) => isObj(v) && Object.values(v).every(x => typeof x === "string" || (Array.isArray(x) && x.every(y => typeof y === "string")));
+
+// Edits such a table row by row: the name, each value (✕ removes, ＋ adds), rows added and removed, a filter
+function TableEdit({ v, onSave, onCancel }) {
+  const [rows, setRows] = useState(() => Object.entries(v).map(([k, x]) => ({ k, vals: asList(x), arr: Array.isArray(x) })));
+  const [q, setQ] = useState("");
+  const upd = (i, f) => setRows(r => r.map((x, j) => j === i ? { ...x, ...f(x) } : x));
+  const names = rows.map(r => r.k.trim()).filter(Boolean);
+  const dup = [...new Set(names.filter((n, i) => names.indexOf(n) !== i))];
+  const save = () => {
+    const o = {};
+    for (const r of rows) {
+      const k = r.k.trim(), vals = r.vals.map(x => x.trim()).filter(Boolean);
+      if (k && vals.length) o[k] = vals.length === 1 && !r.arr ? vals[0] : vals;
+    }
+    onSave(o);
+  };
+  const ql = q.toLowerCase();
+  const shown = rows.map((r, i) => [r, i]).filter(([r]) => !ql || r.k.toLowerCase().includes(ql) || r.vals.some(x => x.toLowerCase().includes(ql)));
+  return html`<div class="tedit">
+    <div class="toolbar"><input type="search" placeholder=${t("filterRows")} value=${q} onInput=${e => setQ(e.target.value)} />
+      <span class="muted">${t("shownOf", shown.length, rows.length)}</span>
+      <button onClick=${save} disabled=${dup.length > 0}>${t("save")}</button><button onClick=${onCancel}>${t("cancel")}</button>
+      ${dup.length ? html`<span class="warn">${t("dupNames", dup.join(", "))}</span>` : null}</div>
+    <table><tbody>${shown.map(([r, i]) => html`<tr>
+      <td><input class="name" value=${r.k} onInput=${e => upd(i, () => ({ k: e.target.value }))} /></td>
+      <td>${r.vals.map((x, j) => html`<div class="val-row"><input value=${x} onInput=${e => upd(i, y => ({ vals: y.vals.map((z, n) => n === j ? e.target.value : z) }))} />
+          <button title=${t("remove")} onClick=${() => upd(i, y => ({ vals: y.vals.filter((_, n) => n !== j) }))}>✕</button></div>`)}
+        <button title=${t("addValue")} onClick=${() => upd(i, y => ({ vals: [...y.vals, ""] }))}>＋</button></td>
+      <td><button onClick=${() => setRows(rs => rs.filter((_, j) => j !== i))}>${t("removeRow")}</button></td></tr>`)}</tbody></table>
+    <p><button onClick=${() => { setQ(""); setRows(rs => [...rs, { k: "", vals: [""], arr: false }]); }}>${t("addRow")}</button>
+      <button onClick=${save} disabled=${dup.length > 0}>${t("save")}</button><button onClick=${onCancel}>${t("cancel")}</button></p>
+  </div>`;
+}
+
 function KeyRow({ k, over, save }) {
   const [editing, setEditing] = useState(false);
   const v = k.value;
@@ -759,6 +799,8 @@ function KeyRow({ k, over, save }) {
     if (typeof v !== "string") { try { nv = JSON.parse(text); } catch { nv = text; } }
     save(k.key, nv); setEditing(false);
   };
+  if (editing && isTable(v)) return html`<tr class=${"from-" + k.from}><td><code>${k.key}</code></td>
+    <td colspan="4"><${TableEdit} v=${v} onSave=${o => { save(k.key, o); setEditing(false); }} onCancel=${() => setEditing(false)} /></td></tr>`;
   const value = typeof v === "boolean"
     ? html`<label><input type="checkbox" checked=${v} onChange=${e => save(k.key, e.target.checked)} /> ${show(v)}</label>`
     : editing
