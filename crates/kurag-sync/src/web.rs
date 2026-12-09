@@ -3,7 +3,9 @@
 //! detection, namespaces, walls, chunks and deletes are those of a dir source.
 //!
 //! Which pages: `urls` (a list), `links` (a file of URLs, e.g. a Markdown link list; `<!-- -->` left out), `feed`
-//! (RSS or Atom: the items' links) and `sitemap` (its `<loc>`s, one level of sitemap index), up to `max_pages`.
+//! (RSS or Atom: the items' links), `sitemap` (its `<loc>`s, one level of sitemap index) and `[source.papers]`
+//! (papers people picked: Hugging Face Daily Papers, by upvotes; each paper from arXiv's HTML version, else its
+//! abstract page), up to `max_pages`.
 //! How: robots.txt of each host is obeyed (the group of `kurag-sync`, else `*`; Disallow / Allow by the longest
 //! match; Crawl-delay), requests to one host are `interval` seconds apart (default 1), a page is asked with its ETag
 //! and Last-Modified so an unchanged one is not sent again (304). HTML goes through the `extract` command (stdin
@@ -255,18 +257,106 @@ pub fn rel_path(url: &str, ext: &str) -> String {
     format!("{p}{ext}")
 }
 
+/// A page to fetch: its URL, another to try when that one is gone (a paper's abstract page when it has no HTML
+/// version), and lines for its front matter (what was known when it was picked).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    pub url: String,
+    pub alt: Option<String>,
+    pub meta: Vec<(String, String)>,
+}
+
+impl Page {
+    fn plain(url: String) -> Page {
+        Page {
+            url,
+            alt: None,
+            meta: Vec::new(),
+        }
+    }
+}
+
+/// Papers of Hugging Face Daily Papers (`[source.papers] from = "hf-daily"`): the days from `after_days` (default 3:
+/// upvotes settle) back `days` (default 7), the papers with at least `take` upvotes (default 50). Those with at least
+/// `consider` (below `take`) are counted for the judge (not built yet) and left out.
+pub fn hf_daily(
+    get: &dyn Fn(&str) -> Result<String, String>,
+    t: &Table,
+    today: chrono::NaiveDate,
+) -> (Vec<Page>, usize) {
+    let int = |k: &str, d: i64| t.get(k).and_then(toml::Value::as_integer).unwrap_or(d);
+    let (after, days, take) = (int("after_days", 3), int("days", 7).max(1), int("take", 50));
+    let consider = int("consider", take);
+    let base = t
+        .get("api")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("https://huggingface.co/api/daily_papers");
+    let (mut out, mut borderline) = (Vec::new(), 0usize);
+    for i in after..after + days {
+        let day = today - chrono::Duration::days(i);
+        let js: Value = match get(&format!("{base}?date={day}"))
+            .and_then(|x| serde_json::from_str(&x).map_err(|e| e.to_string()))
+        {
+            Ok(v) => v,
+            Err(e) => {
+                log(&format!("papers: {day} not read: {e}"));
+                continue;
+            }
+        };
+        for item in js.as_array().into_iter().flatten() {
+            let p = &item["paper"];
+            let (Some(id), up) = (p["id"].as_str(), p["upvotes"].as_i64().unwrap_or(0)) else {
+                continue;
+            };
+            if up < consider {
+                continue;
+            }
+            if up < take {
+                borderline += 1;
+                continue;
+            }
+            let one = |v: &Value| v.as_str().unwrap_or("").replace('\n', " ").replace('"', "'");
+            let mut meta = vec![
+                ("arxiv".to_string(), id.to_string()),
+                ("title".to_string(), format!("\"{}\"", one(&p["title"]))),
+                ("upvotes".to_string(), up.to_string()),
+                ("daily_papers".to_string(), day.to_string()),
+            ];
+            if let Some(o) = p["organization"]["fullname"]
+                .as_str()
+                .or(p["organization"]["name"].as_str())
+            {
+                meta.push(("organization".to_string(), format!("\"{}\"", o.replace('"', "'"))));
+            }
+            out.push(Page {
+                url: format!("https://arxiv.org/html/{id}"),
+                alt: Some(format!("https://arxiv.org/abs/{id}")),
+                meta,
+            });
+        }
+    }
+    (out, borderline)
+}
+
 /// The extracted Markdown with a stable front matter: the page's URL in, fields that change on every fetch
-/// (`filedate`) out.
-pub fn tidy(md: &str, url: &str) -> String {
+/// (`filedate`) out, and more lines (a paper's id, title, upvotes) before the extractor's own; those of the same keys
+/// give way.
+pub fn tidy_with(md: &str, url: &str, meta: &[(String, String)]) -> String {
     let (front, body) = match md.strip_prefix("---\n").and_then(|r| r.split_once("\n---\n")) {
         Some((f, b)) => (f.to_string(), b.to_string()),
         None => (String::new(), md.to_string()),
     };
+    let mine: Vec<String> = meta.iter().map(|(k, _)| format!("{k}:")).collect();
     let mut lines: Vec<String> = front
         .lines()
-        .filter(|l| !l.starts_with("filedate:") && !l.starts_with("url:"))
+        .filter(|l| {
+            !l.starts_with("filedate:") && !l.starts_with("url:") && !mine.iter().any(|m| l.starts_with(m.as_str()))
+        })
         .map(String::from)
         .collect();
+    for (i, (k, v)) in meta.iter().enumerate() {
+        lines.insert(i, format!("{k}: {v}"));
+    }
     lines.insert(0, format!("url: {url}"));
     format!("---\n{}\n---\n{}\n", lines.join("\n"), body.trim_end())
 }
@@ -331,10 +421,10 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
     let delete_gone = s(src, "on_gone") == Some("delete");
 
     // which pages
-    let mut urls: Vec<String> = strings(src, "urls");
+    let mut urls: Vec<Page> = strings(src, "urls").into_iter().map(Page::plain).collect();
     for f in strings(src, "links") {
         let text = std::fs::read_to_string(&f).map_err(|e| format!("{name}: links {f}: {e}"))?;
-        urls.extend(urls_in(&text));
+        urls.extend(urls_in(&text).into_iter().map(Page::plain));
     }
     let get = |u: &str| -> Result<String, String> {
         let r = http.get(u).send().map_err(|e| format!("{u}: {e}"))?;
@@ -345,8 +435,26 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
     };
     for f in strings(src, "feed") {
         match get(&f) {
-            Ok(x) => urls.extend(feed_links(&x)),
+            Ok(x) => urls.extend(feed_links(&x).into_iter().map(Page::plain)),
             Err(e) => log(&format!("{name}: feed not read: {e}")),
+        }
+    }
+    if let Some(t) = src.get("papers").and_then(toml::Value::as_table) {
+        match t.get("from").and_then(toml::Value::as_str) {
+            Some("hf-daily") => {
+                let (papers, borderline) = hf_daily(&get, t, chrono::Local::now().date_naive());
+                log(&format!(
+                    "{name}: {} paper(s) at or above take{}",
+                    papers.len(),
+                    if borderline > 0 {
+                        format!(", {borderline} between consider and take left out (no judge yet)")
+                    } else {
+                        String::new()
+                    }
+                ));
+                urls.extend(papers);
+            }
+            other => log(&format!("{name}: papers from {other:?} is not known (hf-daily)")),
         }
     }
     for m in strings(src, "sitemap") {
@@ -356,21 +464,21 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
                 if x.contains("<sitemapindex") {
                     for sub in locs {
                         match get(&sub) {
-                            Ok(y) => urls.extend(tag_texts(&y, "loc")),
+                            Ok(y) => urls.extend(tag_texts(&y, "loc").into_iter().map(Page::plain)),
                             Err(e) => log(&format!("{name}: sitemap not read: {e}")),
                         }
                     }
                 } else {
-                    urls.extend(locs);
+                    urls.extend(locs.into_iter().map(Page::plain));
                 }
             }
             Err(e) => log(&format!("{name}: sitemap not read: {e}")),
         }
     }
     let mut seen = Vec::new();
-    urls.retain(|u| {
-        (u.starts_with("http://") || u.starts_with("https://")) && !seen.contains(u) && {
-            seen.push(u.clone());
+    urls.retain(|p| {
+        (p.url.starts_with("http://") || p.url.starts_with("https://")) && !seen.contains(&p.url) && {
+            seen.push(p.url.clone());
             true
         }
     });
@@ -385,7 +493,8 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
     let mut robots: HashMap<String, Robots> = HashMap::new();
     let mut last_at: HashMap<String, Instant> = HashMap::new();
     let (mut fetched, mut same, mut failed) = (0usize, 0usize, 0usize);
-    for url in &urls {
+    for page in &urls {
+        let url = &page.url;
         let Ok(parsed) = reqwest::Url::parse(url) else {
             log(&format!("{name}: not a URL: {url}"));
             continue;
@@ -412,15 +521,32 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
         }
         last_at.insert(host, Instant::now());
         let old = state.get(url).cloned().unwrap_or(json!({}));
-        let mut req = http.get(url);
-        if let Some(e) = old["etag"].as_str() {
-            req = req.header("If-None-Match", e);
-        }
-        if let Some(m) = old["last_modified"].as_str() {
-            req = req.header("If-Modified-Since", m);
-        }
+        // a page taken from its alternative last time asks that one again
+        let from = old["from"].as_str().unwrap_or(url).to_string();
+        let ask = |u: &str, cond: bool| {
+            let mut req = http.get(u);
+            if cond {
+                if let Some(e) = old["etag"].as_str() {
+                    req = req.header("If-None-Match", e);
+                }
+                if let Some(m) = old["last_modified"].as_str() {
+                    req = req.header("If-Modified-Since", m);
+                }
+            }
+            req.send()
+        };
         let mut entry = old.as_object().cloned().unwrap_or_default();
-        let resp = match req.send() {
+        let mut used = from.clone();
+        let mut sent = ask(&from, true);
+        if let (Some(alt), Ok(r)) = (&page.alt, &sent)
+            && (r.status().as_u16() == 404 || r.status().as_u16() == 410)
+            && from != *alt
+        {
+            std::thread::sleep(Duration::from_secs_f64(wait));
+            used = alt.clone();
+            sent = ask(alt, false);
+        }
+        let resp = match sent {
             Ok(r) => r,
             Err(e) => {
                 failed += 1;
@@ -471,8 +597,8 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
         } else if kind.starts_with("text/plain") || kind.contains("markdown") {
             (body, if kind.contains("markdown") { ".md" } else { ".txt" })
         } else {
-            match run_extract(&extract, &body, url) {
-                Ok(md) if md.trim().len() > 20 => (tidy(&md, url).into_bytes(), ".md"),
+            match run_extract(&extract, &body, &used) {
+                Ok(md) if md.trim().len() > 20 => (tidy_with(&md, &used, &page.meta).into_bytes(), ".md"),
                 Ok(_) => {
                     failed += 1;
                     log(&format!("{name}: {url}: no text extracted; the last good copy stays"));
@@ -498,6 +624,7 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
             same += 1;
         }
         entry.insert("file".into(), json!(rel));
+        entry.insert("from".into(), json!(used));
         entry.insert("sha".into(), json!(sha));
         entry.insert("gone".into(), json!(0));
         for (k, v) in [("etag", etag), ("last_modified", modified)] {
@@ -509,7 +636,7 @@ pub fn fetch(src: &Table, cache: &Path) -> Result<PathBuf, String> {
         state.insert(url.clone(), Value::Object(entry));
     }
     // pages the lists no longer name
-    let named: std::collections::HashSet<&String> = urls.iter().collect();
+    let named: std::collections::HashSet<&String> = urls.iter().map(|p| &p.url).collect();
     let dropped: Vec<String> = state.keys().filter(|u| !named.contains(u)).cloned().collect();
     if delete_gone {
         for u in &dropped {
@@ -571,6 +698,33 @@ mod tests {
     }
 
     #[test]
+    fn daily_papers() {
+        let day = |d: &str| {
+            let up = if d.ends_with("06") { [60, 25, 5] } else { [80, 10, 50] };
+            format!(
+                r#"[{{"paper": {{"id": "2612.0{d}1", "title": "A \"quoted\" title", "upvotes": {}, "organization": {{"fullname": "Lab"}}}}}},
+                {{"paper": {{"id": "2612.0{d}2", "title": "B", "upvotes": {}}}}}, {{"paper": {{"id": "2612.0{d}3", "title": "C", "upvotes": {}}}}}]"#,
+                up[0], up[1], up[2]
+            )
+        };
+        let get = |u: &str| -> Result<String, String> { Ok(day(&u[u.len() - 2..])) };
+        let t: Table = "from = \"hf-daily\"\nafter_days = 3\ndays = 2\ntake = 50\nconsider = 20\n"
+            .parse()
+            .unwrap();
+        let (pages, borderline) = hf_daily(&get, &t, chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap());
+        // 12-06: 60 taken, 25 borderline; 12-05: 80 and 50 taken
+        assert_eq!(pages.len(), 3);
+        assert_eq!(borderline, 1);
+        assert_eq!(pages[0].url, "https://arxiv.org/html/2612.0061");
+        assert_eq!(pages[0].alt.as_deref(), Some("https://arxiv.org/abs/2612.0061"));
+        assert!(pages[0].meta.contains(&("title".into(), "\"A 'quoted' title\"".into())));
+        assert!(pages[0].meta.contains(&("organization".into(), "\"Lab\"".into())));
+        let md = tidy_with("---\ntitle: x\n---\n## H\n", "https://arxiv.org/html/1", &pages[0].meta);
+        assert!(md.starts_with("---\nurl: https://arxiv.org/html/1\narxiv: 2612.0061\ntitle: \"A 'quoted' title\"\n"));
+        assert_eq!(md.matches("title:").count(), 1);
+    }
+
+    #[test]
     fn paths_and_front_matter() {
         assert_eq!(
             rel_path("https://a.example/docs/intro.html", ".md"),
@@ -582,9 +736,12 @@ mod tests {
         assert_eq!(rel_path("https://a.example/f.pdf", ".pdf"), "a.example/f.pdf");
         let md = "---\ntitle: T\nfiledate: \"2026-12-09\"\nurl: x\n---\n## Head\n\ntext\n";
         assert_eq!(
-            tidy(md, "https://u/"),
+            tidy_with(md, "https://u/", &[]),
             "---\nurl: https://u/\ntitle: T\n---\n## Head\n\ntext\n"
         );
-        assert_eq!(tidy("## H\n", "https://u/"), "---\nurl: https://u/\n---\n## H\n");
+        assert_eq!(
+            tidy_with("## H\n", "https://u/", &[]),
+            "---\nurl: https://u/\n---\n## H\n"
+        );
     }
 }

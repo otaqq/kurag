@@ -1306,7 +1306,15 @@ fn schedule_of(src: &Table, kinds: Option<&Table>) -> Table {
 fn is_due(sched: &Table, last: f64, now_s: f64) -> bool {
     let t = local(now_s);
     if let Some(cron) = sched.get("cron").and_then(Toml::as_str) {
-        return cron_hour(cron, &t) && now_s - last >= 3000.0;
+        // once per matching hour: due when the last run started before this hour began (an hourly --due and the
+        // minute-by-minute work agree; "50 minutes since the last run" ran a cron hour twice under work)
+        use chrono::Timelike;
+        let hour_start = t
+            .with_minute(0)
+            .and_then(|x| x.with_second(0))
+            .map(|x| x.timestamp() as f64)
+            .unwrap_or(now_s);
+        return cron_hour(cron, &t) && last < hour_start;
     }
     let Some(every) = sched.get("every").and_then(Toml::as_str) else {
         return false;
@@ -1535,6 +1543,21 @@ mod tests {
         assert!(cron_field("1,3,5", 3, 0, 23));
         assert_eq!(interval("48h"), Some(172800.0));
         assert_eq!(interval("1d"), Some(86400.0));
+        // a cron hour runs once, however often it is asked: 05:00 run, not again at 05:50; 06:00 again
+        use chrono::TimeZone;
+        let cron: Table = "cron = \"0 5-7 * * *\"".parse().unwrap();
+        let at = |h: u32, m: u32| {
+            chrono::Local
+                .with_ymd_and_hms(2026, 12, 9, h, m, 0)
+                .single()
+                .unwrap()
+                .timestamp() as f64
+        };
+        assert!(is_due(&cron, 0.0, at(5, 0)));
+        assert!(!is_due(&cron, at(5, 0), at(5, 50)));
+        assert!(is_due(&cron, at(5, 0), at(6, 0)));
+        assert!(is_due(&cron, at(5, 15), at(6, 15)));
+        assert!(!is_due(&cron, at(7, 1), at(8, 0)));
     }
 
     #[test]

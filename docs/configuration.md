@@ -90,7 +90,8 @@ kurag-sync [--config sources.toml] [--data DIR] [--env-file FILE] [--by NAME] CO
 
 ### The schedule
 
-Each source's schedule is `cron` (5 fields, local time, hour by hour: a matching hour runs once), `every` (`30m`,
+Each source's schedule is `cron` (5 fields, local time, hour by hour: a matching hour runs once, in its first
+check: due when the last run started before that hour began), `every` (`30m`,
 `1h`, `1d`, with 10 minutes of slack) and `at` (an hour of the day for `every`), its own or its kind's
 (`[kinds.<kind>]`); the screen can change them like any key. kurag-sync decides what is due, from the sources file
 with the screen's changes and the start of each source's last run without errors (`state/runs.json`). Two ways to
@@ -219,10 +220,23 @@ links = "/srv/links/tool-docs.md"              # a file of URLs (a Markdown link
 feed = "https://blog.example/feed.xml"         # RSS or Atom: the items' pages
 sitemap = "https://docs.example/sitemap.xml"   # its pages (one level of sitemap index)
 max_pages = 200                                # at most this many pages per run (default 200)
+[source.papers]                                # and/or papers people picked (below)
+from = "hf-daily"                              # Hugging Face Daily Papers
+after_days = 3                                 # days at least this old (their upvotes have settled)
+days = 7                                       # this many days back from there
+take = 50                                      # upvotes at least: taken
+consider = 20                                  # upvotes at least (below take): for a judge, not built yet (counted only)
 interval = 1.0                                 # seconds between requests to one host (default 1; robots' Crawl-delay wins if longer)
 extract = "trafilatura --output-format markdown --formatting --with-metadata --no-comments"   # the default
 on_gone = "keep"                               # keep (default) or delete: pages that answer 404 / 410 three runs in a row, or that the lists no longer name
 ```
+
+`[source.papers]` adds papers: each paper of Hugging Face Daily Papers on those days with at least `take` upvotes is
+fetched from arXiv's HTML version (`arxiv.org/html/<id>`), or its abstract page when there is none, and its front
+matter gets `arxiv`, `title`, `upvotes`, `daily_papers` (the day it was listed) and `organization`. arXiv's
+robots.txt asks 15 seconds between requests, which is obeyed. Measured on 30 days (936 papers, 2026-12): 39 papers a
+day (median), upvotes median 11, 9.7 papers a day with 20 or more, 2.8 with 50 or more; an HTML paper is about
+100,000 characters and 20 headings.
 
 A web source fetches its pages into `<data>/cache/web/<name>/pages/<host>/<path>.md` (a folder's URL becomes
 `index.md`, a query a short hash) and is then read like a dir source: change detection, namespaces, walls, chunks

@@ -48,7 +48,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils p
         python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/trafilatura && /opt/trafilatura/bin/pip install --no-cache-dir -q trafilatura==2.4.0
-ENV PATH=/opt/trafilatura/bin:$PATH
+# PYTHONWARNINGS: trafilatura's dependencies warn on every call (an optional SOCKS module); kurag-sync reads only
+# the exit status and stdout
+ENV PATH=/opt/trafilatura/bin:$PATH PYTHONWARNINGS=ignore
 COPY --from=builder /usr/local/bin/kurag-sync /usr/local/bin/
 # git keeps its settings under HOME; the user is set by the one who runs it (the owner of the state folder)
 ENV HOME=/tmp
