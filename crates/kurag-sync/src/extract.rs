@@ -588,11 +588,8 @@ pub fn run(
         seconds.iter().sum::<f64>() / seconds.len() as f64
     };
     if let Some(j) = job.as_mut() {
-        let state = if left > 0 && deadline.is_some_and(|d| Instant::now() >= d) {
-            "stopped"
-        } else {
-            "done"
-        };
+        // chunks left (time up, or no machine left to ask): stopped, the next run goes on
+        let state = if left > 0 { "stopped" } else { "done" };
         j.end(
             state,
             json!({"done": done, "failed": failed.len(), "message": format!(
