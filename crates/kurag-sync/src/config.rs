@@ -8,7 +8,7 @@ use toml::{Table, Value};
 
 /// The config file, then `<name>.local.toml` next to it (not in git, like .env: places that should not be on
 /// record). A local `[[source]]` replaces the shared one of the same name, new names are added after the shared
-/// ones; local tables `[rag]`, `[text]`, `[extract]` and `[kinds]` replace the shared one's keys; a local `walls`
+/// ones; local tables `[rag]`, `[text]`, `[extract]`, `[kinds]` and `[web]` replace the shared one's keys; a local `walls`
 /// replaces the shared list; local `roots` are added to the shared ones (places not on record).
 pub fn load(path: &Path) -> Result<Table, String> {
     let read = |p: &Path| -> Result<Table, String> {
@@ -34,7 +34,7 @@ pub fn load(path: &Path) -> Result<Table, String> {
             list.extend(more.iter().cloned());
             cfg.insert("source".into(), Value::Array(list));
         }
-        for name in ["rag", "text", "extract", "kinds"] {
+        for name in ["rag", "text", "extract", "kinds", "web"] {
             if let Some(Value::Table(more)) = extra.get(name) {
                 let table = cfg.entry(name).or_insert_with(|| Value::Table(Table::new()));
                 if let Value::Table(t) = table {

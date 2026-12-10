@@ -91,6 +91,53 @@ impl Render {
     }
 }
 
+/// A web source with sources.toml's `[web]` (`renderer`, `render`, `render_min`) under its own keys; with a renderer
+/// and no `render`, `render = "auto"` (it renders only pages whose plain text is too short).
+pub fn with_defaults(src: &Table, cfg: &Table) -> Table {
+    let mut t = src.clone();
+    if let Some(w) = cfg.get("web").and_then(toml::Value::as_table) {
+        for k in ["renderer", "render", "render_min"] {
+            if let Some(v) = w.get(k) {
+                t.entry(k).or_insert_with(|| v.clone());
+            }
+        }
+    }
+    if t.contains_key("renderer") && !t.contains_key("render") {
+        t.insert("render".into(), toml::Value::String("auto".into()));
+    }
+    t
+}
+
+/// For the screen's "look": the characters of text of a page as fetched (`html`) and as the first renderer of
+/// `[web]` that answers gives it, both through the default extract; None when `[web]` has no renderer.
+/// `{"plain", "rendered", "min", "needed"}` (needed: the plain text is shorter than `min` and rendering gives more).
+pub fn render_check(url: &str, html: &str, cfg: &Table) -> Option<Value> {
+    let r = Render::of(&with_defaults(&Table::new(), cfg)).ok()?;
+    if r.renderers.is_empty() {
+        return None;
+    }
+    let chars = |h: &str| {
+        run_extract(DEFAULT_EXTRACT, h.as_bytes(), url)
+            .map(|m| text_chars(&m))
+            .unwrap_or(0)
+    };
+    let plain = chars(html);
+    let http = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .ok()?;
+    for pre in &r.renderers {
+        if let Ok(resp) = http.get(format!("{pre}{}", percent_encode(url))).send()
+            && resp.status().is_success()
+            && let Ok(h) = resp.text()
+        {
+            let n = chars(&h);
+            return Some(json!({"plain": plain, "rendered": n, "min": r.min, "needed": plain < r.min && n > plain}));
+        }
+    }
+    Some(json!({"plain": plain, "rendered": null, "min": r.min, "needed": false, "error": "no renderer answered"}))
+}
+
 /// The characters of an extracted text without its front matter.
 pub fn text_chars(md: &str) -> usize {
     let body = md
@@ -1472,6 +1519,31 @@ mod tests {
         );
         let r = Render::of(&"".parse().unwrap()).unwrap();
         assert_eq!((r.mode, r.min), (RenderMode::Never, 200));
+        // [web] under the source's own keys; a renderer and no render: auto
+        let cfg: Table = "[web]\nrenderer = [\"http://r/a?u=\", \"http://r/b?u=\"]\nrender_min = 120"
+            .parse()
+            .unwrap();
+        let r = Render::of(&with_defaults(&"name = \"s\"".parse().unwrap(), &cfg)).unwrap();
+        assert_eq!((r.mode, r.renderers.len(), r.min), (RenderMode::Auto, 2, 120));
+        let r = Render::of(&with_defaults(
+            &"render = \"never\"\nrender_min = 50".parse().unwrap(),
+            &cfg,
+        ))
+        .unwrap();
+        assert_eq!((r.mode, r.min), (RenderMode::Never, 50));
+        assert_eq!(
+            Render::of(&with_defaults(
+                &"renderer = \"http://own?u=\"".parse().unwrap(),
+                &Table::new()
+            ))
+            .unwrap()
+            .mode,
+            RenderMode::Auto
+        );
+        assert_eq!(
+            Render::of(&with_defaults(&Table::new(), &Table::new())).unwrap().mode,
+            RenderMode::Never
+        );
         assert!(Render::of(&"render = \"auto\"".parse().unwrap()).is_err()); // no renderer
         assert!(Render::of(&"render = \"sometimes\"\nrenderer = \"x\"".parse().unwrap()).is_err());
         let r = Render::of(

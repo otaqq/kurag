@@ -954,6 +954,8 @@ pub fn run(
                                 }
                             }
                         });
+                    // sources.toml's [web] (the renderer) under the source's own keys
+                    let src = &crate::web::with_defaults(src, &src_cfg.cfg);
                     match crate::web::fetch(src, &paths.cache, judge.as_ref().map(|j| j as &dyn crate::judge::Judge)) {
                         Ok(crate::web::Fetched::Dir(p)) => vec![p],
                         Ok(crate::web::Fetched::Mem(pages)) => {

@@ -54,6 +54,7 @@ const MSG = {
     useFeed: (t, n) => `Feed: ${t} (${n} items)`, useSitemap: (u, n) => `Sitemap: ${u} (${n} pages)`, useSitemapIndex: (u, n) => `Sitemap index: ${u} (${n} sitemaps)`,
     useLinks: (n, m) => `The links of this page to the same site (${n}${m < n ? `, the first ${m}` : ""})`, usePage: "This page only",
     useCrawl: (f) => `Follow the site's links from this page (under ${f}, two links deep; the depth can be changed after saving)`,
+    needsRender: (a, b) => `This page shows its text only after its scripts run: ${a} characters as fetched, ${b} rendered. Its pages are rendered when they are fetched (the renderer of [web]).`,
     robotsNo: "robots.txt does not allow this page", crawlDelay: (s) => `Crawl-delay ${s} s`,
     chooseFolders: "Folders and files", chosenN: (n) => `${n} chosen`, whereWhen: "Shelf and schedule", tryAndSave: "Try, then save",
     sch_daily: "every day at 4:00", sch_every6h: "every 6 hours", sch_hourly: "every hour", sch_weekly: "Mondays at 4:00", sch_manual: "only when run by hand",
@@ -154,6 +155,7 @@ const MSG = {
     useFeed: (t, n) => `feed: ${t}（${n} 件）`, useSitemap: (u, n) => `sitemap: ${u}（${n} ページ）`, useSitemapIndex: (u, n) => `sitemap の索引: ${u}（sitemap ${n} 個）`,
     useLinks: (n, m) => `このページの、同じサイトへのリンク（${n} 件${m < n ? `。最初の ${m} 件` : ""}）`, usePage: "このページだけ",
     useCrawl: (f) => `このページからサイトのリンクをたどる（${f} の下、2 段まで。深さは保存の後に変えられる）`,
+    needsRender: (a, b) => `このページは、スクリプトが動いてから文字が出ます（ふつうに取ると ${a} 文字、描くと ${b} 文字）。取り込むときは自動で描きます（[web] の renderer）。`,
     robotsNo: "robots.txt がこのページを許していません", crawlDelay: (s) => `Crawl-delay ${s} 秒`,
     chooseFolders: "フォルダとファイル", chosenN: (n) => `${n} 個選択`, whereWhen: "棚と予定", tryAndSave: "試して、保存",
     sch_daily: "毎日 4:00", sch_every6h: "6 時間ごと", sch_hourly: "1 時間ごと", sch_weekly: "毎週月曜 4:00", sch_manual: "手で動かすときだけ",
@@ -663,6 +665,7 @@ function LookResult({ r, pick, setPick }) {
       ${r.robots_allowed === false ? html` · <span class="warn">${t("robotsNo")}</span>` : null}
       ${r.crawl_delay ? html` · ${t("crawlDelay", r.crawl_delay)}` : null}</p>
     ${r.error ? html`<p class="warn">${r.error}</p>` : null}
+    ${r.render && r.render.needed ? html`<p class="help">${t("needsRender", fmt(r.render.plain), fmt(r.render.rendered))}</p>` : null}
     <div class="choices">${opts.map(o => html`<label><input type="radio" name="what" checked=${pick && pick.key === o.key} onChange=${() => setPick(o)} /> ${o.label}</label>`)}</div>`;
 }
 

@@ -303,8 +303,10 @@ an ask is answered at once without kurag-sync asking every second.
 
 - `look`: `{"url", "final_url", "status", "content_type", "is": "page" | "feed" | "sitemap" | "pdf", "title",
   "robots_allowed", "crawl_delay", "feeds": [{"url", "title", "items", "sample"}], "sitemaps": [{"url", "index",
-  "entries", "sample"}], "links": {"count", "urls"}}`: the feeds the page names (or the URL is), the sitemaps of
-  robots.txt or `/sitemap.xml`, and up to 200 links to the same host.
+  "entries", "sample"}], "links": {"count", "urls"}, "render"}`: the feeds the page names (or the URL is), the
+  sitemaps of robots.txt or `/sitemap.xml`, and up to 200 links to the same host. `render` (a page, with a renderer in
+  `[web]`): `{"plain", "rendered", "min", "needed"}`, the characters of text as fetched and as the first answering
+  renderer gives it; `needed` when the plain text is shorter than `render_min` and rendering gives more.
 - `preview` of a web source: `{"pages": [{"file", "url", "title", "chars", "head"}], "tried"}`, its first 3 pages
   fetched and extracted into memory (as `fetch = "reference"`, in a folder that is removed after), nothing sent.
 - `preview` of a `dir` or `shelf` source: `{"files", "by_type": {"pdf": 3}, "pdf_no_text", "pdf_not_read", "sample",

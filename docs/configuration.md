@@ -306,8 +306,8 @@ interval = 1.0                                 # seconds between requests to one
 extract = "trafilatura --output-format markdown --formatting --with-metadata --no-comments"   # the default
 on_gone = "keep"                               # keep (default) or delete: pages that answer 404 / 410 three runs in a row, or that the lists no longer name
 fetch = "download"                             # download (default): keep a copy of each page; reference: keep only the knowledge (below)
-render = "auto"                                # never (default), auto or always: pages whose text their scripts make (below)
-renderer = ["http://127.0.0.1:9680/render?engine=lightpanda&url=", "http://127.0.0.1:9680/render?engine=chromium&url="]
+render = "auto"                                # never, auto or always: pages whose text their scripts make (below; default auto with a renderer)
+renderer = ["http://127.0.0.1:9680/render?engine=lightpanda&url="]   # usually once for all in [web] (below)
 render_min = 200                               # auto: fewer characters of text than this, and the renderers are asked (default 200)
 # dir = "/srv/web/ai-blogs"                    # download: keep the pages in this folder (under a root, writable by kurag-sync), not the cache
 ```
@@ -361,6 +361,16 @@ characters, the renderers are asked in turn, and the first whose text is long en
 all. With `always`, every HTML page goes to the renderers, and without a conditional request (a script page's shell
 can stay the same while what it shows changes; the hash of the text tells a change). A crawl also follows the links
 in the rendered HTML. When no renderer gives the page, the last good copy stays, as for any failed fetch.
+`[web]` in the sources file (or its `.local.toml`) sets `renderer`, `render` and `render_min` for every web source,
+under each source's own keys; a source with a renderer (its own or `[web]`'s) and no `render` is `render = "auto"`, so
+with `[web] renderer = [...]` every web source renders the pages that need it and nothing else, and `render =
+"never"` leaves one out. The screen's preview uses the same defaults, and its "look at a URL" tells when a page needs
+rendering (its text as fetched and rendered, api.md).
+
+```toml
+[web]
+renderer = ["http://127.0.0.1:9680/render?engine=lightpanda&url=", "http://127.0.0.1:9680/render?engine=chromium&url="]
+```
 `backends/renderer` is such a service (Python and Playwright, `GET /render?url=…&engine=lightpanda|chromium`): the
 usual list is Lightpanda first (a light headless browser, in a container of its own) and Chromium for the pages
 Lightpanda cannot render. It fetches any URL it is given, so publish it only where kurag-sync runs (deployment.md).

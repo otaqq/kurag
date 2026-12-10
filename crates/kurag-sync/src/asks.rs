@@ -36,7 +36,7 @@ fn client() -> Result<reqwest::blocking::Client, String> {
 pub fn answer(ask: &Value, cfg: &Table, cache: &Path) -> Value {
     let r = match ask["kind"].as_str() {
         Some("look") => match ask["url"].as_str() {
-            Some(u) => look(u.trim()),
+            Some(u) => look(u.trim(), cfg),
             None => Err("look needs url".into()),
         },
         Some("preview") => preview(&ask["source"], ask["id"].as_i64().unwrap_or(0), cfg, cache),
@@ -74,8 +74,8 @@ fn feed_info(url: &str, body: &str) -> Value {
     json!({"url": url, "title": title, "items": items.len(), "sample": items.iter().take(5).collect::<Vec<_>>()})
 }
 
-/// What a URL offers as a web source.
-pub fn look(url: &str) -> Result<Value, String> {
+/// What a URL offers as a web source; with a renderer in `[web]`, also whether the page needs rendering.
+pub fn look(url: &str, cfg: &Table) -> Result<Value, String> {
     let parsed = reqwest::Url::parse(url).map_err(|e| format!("not a URL: {e}"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("only http and https URLs".into());
@@ -158,6 +158,10 @@ pub fn look(url: &str) -> Result<Value, String> {
         // links to the same site (no fragments, each once, not the page itself)
         let links = web::page_links(&end, &body);
         out["links"] = json!({"count": links.len(), "urls": links.iter().take(LINKS_SHOWN).collect::<Vec<_>>()});
+        // does the page show its text only after its scripts ran (information: web sources render when needed)
+        if let Some(r) = web::render_check(&end, &body, cfg) {
+            out["render"] = r;
+        }
     }
     // the site's sitemap when robots.txt names none
     if sitemap_urls.is_empty() && sitemaps.is_empty() {
@@ -184,12 +188,14 @@ fn to_table(v: &Value) -> Result<Table, String> {
 
 /// A draft source, tried without saving.
 fn preview(source: &Value, id: i64, cfg: &Table, cache: &Path) -> Result<Value, String> {
-    let mut t = to_table(source)?;
+    let t = to_table(source)?;
     match t.get("type").and_then(toml::Value::as_str) {
         Some("web") => {}
         Some("dir") | Some("shelf") => return preview_folders(&t, cfg, cache),
         other => return Err(format!("no preview for type {other:?} (web, dir, shelf)")),
     }
+    // rendered as a run would: `[web]`'s renderer
+    let mut t = web::with_defaults(&t, cfg);
     let name = format!("preview-{id}");
     t.insert("name".into(), toml::Value::String(name.clone()));
     t.insert("fetch".into(), toml::Value::String("reference".into()));
