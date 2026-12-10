@@ -1,0 +1,2 @@
+# the same version as the Playwright image in the Dockerfile
+playwright==1.65.0

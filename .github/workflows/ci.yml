@@ -63,6 +63,11 @@ jobs:
       - run: docker run --rm --entrypoint /usr/local/bin/kurag-sync kurag:ci --version
       - run: docker build -t kurag-txtai:ci backends/txtai
       - run: docker run --rm --entrypoint /usr/bin/python3 kurag-txtai:ci -c "import server"
+      # kurag-renderer: a script page rendered by Chromium (Lightpanda needs its own container: deployment.md)
+      - run: docker build -t kurag-renderer:ci backends/renderer
+      - run: >-
+          docker run --rm -e ENGINES=chromium -v "$PWD/backends/renderer/test_render.py:/app/test_render.py:ro"
+          --entrypoint python3 kurag-renderer:ci test_render.py
 
   # The Helm chart: lint, render with every optional part on (ci/test-values.yaml), validate against the Kubernetes
   # schemas, and check that the chart follows the version in Cargo.toml

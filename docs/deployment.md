@@ -111,6 +111,13 @@ systemctl daemon-reload && systemctl enable --now kurag kurag-sync.timer
   (`RAG_API_KEY=...`). PDFs need `pdftotext` (poppler-utils), git sources `git`.
 - With `VECTOR_BACKEND=txtai`, run kurag-txtai as a container next to it, or from `backends/txtai` with Python 3.13
   (`pip install -r requirements.txt; python server.py`).
+- For web sources with `render` (configuration.md), run kurag-renderer (`backends/renderer`, port 9680) and, for its
+  `lightpanda` engine, Lightpanda's image (`lightpanda/browser`, CDP on 9222) next to kurag-sync, for example:
+  `docker run -d --name lightpanda lightpanda/browser:1.0.5 /bin/lightpanda serve --host 0.0.0.0 --port 9222
+  --advertise-host lightpanda` and kurag-renderer with `LIGHTPANDA_CDP=ws://lightpanda:9222` on the same network,
+  published on `127.0.0.1:9680` only. Lightpanda refuses CDP clients that name another host (`--advertise-host`). The
+  renderer fetches any URL it is given: never publish it beyond kurag-sync. Its image is Microsoft's Playwright image
+  (about 3.8 GB, all its browsers); it is not part of the releases. Test: `backends/renderer/test_render.py`.
 
 ## From source
 
@@ -118,6 +125,7 @@ systemctl daemon-reload && systemctl enable --now kurag kurag-sync.timer
 docker build -f docker/Dockerfile -t kurag .                              # the image (default target)
 docker build -f docker/Dockerfile --target bin --output type=local,dest=out .   # only the binaries
 docker build -t kurag-txtai backends/txtai
+docker build -t kurag-renderer backends/renderer
 ```
 
 The Dockerfile builds in `rust:1-alpine` (static musl) and caches cargo's registry and target folder, so a rebuild

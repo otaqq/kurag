@@ -306,6 +306,9 @@ interval = 1.0                                 # seconds between requests to one
 extract = "trafilatura --output-format markdown --formatting --with-metadata --no-comments"   # the default
 on_gone = "keep"                               # keep (default) or delete: pages that answer 404 / 410 three runs in a row, or that the lists no longer name
 fetch = "download"                             # download (default): keep a copy of each page; reference: keep only the knowledge (below)
+render = "auto"                                # never (default), auto or always: pages whose text their scripts make (below)
+renderer = ["http://127.0.0.1:9680/render?engine=lightpanda&url=", "http://127.0.0.1:9680/render?engine=chromium&url="]
+render_min = 200                               # auto: fewer characters of text than this, and the renderers are asked (default 200)
 # dir = "/srv/web/ai-blogs"                    # download: keep the pages in this folder (under a root, writable by kurag-sync), not the cache
 ```
 
@@ -329,7 +332,6 @@ archives and media are not followed. The crawl's pages count toward `max_pages`;
 and not taken this run. A page's links are kept in the state, so a page that is unchanged (304, no body) is still
 followed. robots.txt, `interval`, change detection, `fetch` and `on_gone` are as for any page; a run whose crawl was
 cut (by `max_pages`, or a page that could not be read) does not count the pages it did not reach as no longer named.
-Pages that need JavaScript to show their text are not rendered (kurag #21).
 
 A web source fetches its pages into `<data>/cache/web/<name>/pages/<host>/<path>.md` (or `<dir>/<host>/<path>.md`; a page missing there is fetched whole, not asked if it changed) (a folder's URL becomes
 `index.md`, a query a short hash) and is then read like a dir source: change detection, namespaces, walls, chunks
@@ -351,7 +353,17 @@ same). The price: a page that changed is fetched again, a change of the chunk fo
 (delete `state.json` to fetch everything again), and a page gone from the web cannot be read again. Use it where the
 data is large and the copy is not worth the disk (stock data, a large crawl).
 
-Following links (crawling) and pages that need JavaScript (a renderer) are not built yet.
+**`render`** is for pages that show their text only after their JavaScript ran. kurag-sync has no browser: it asks a
+renderer, a service that answers `GET <prefix><the page's URL, percent-encoded>` with the page's HTML after its scripts
+ran (2xx; anything else is a failed render). `renderer` is one URL prefix or a list, tried in order. With `auto`, the
+plain page is fetched and extracted first; when its text (front matter left out) is shorter than `render_min`
+characters, the renderers are asked in turn, and the first whose text is long enough is kept, else the longest of
+all. With `always`, every HTML page goes to the renderers, and without a conditional request (a script page's shell
+can stay the same while what it shows changes; the hash of the text tells a change). A crawl also follows the links
+in the rendered HTML. When no renderer gives the page, the last good copy stays, as for any failed fetch.
+`backends/renderer` is such a service (Python and Playwright, `GET /render?url=…&engine=lightpanda|chromium`): the
+usual list is Lightpanda first (a light headless browser, in a container of its own) and Chromium for the pages
+Lightpanda cannot render. It fetches any URL it is given, so publish it only where kurag-sync runs (deployment.md).
 
 ### `<name>.local.toml`
 

@@ -10,7 +10,10 @@
 //! match; Crawl-delay), requests to one host are `interval` seconds apart (default 1), a page is asked with its ETag
 //! and Last-Modified so an unchanged one is not sent again (304). HTML goes through the `extract` command (stdin
 //! HTML, stdout Markdown; the page's URL in `KURAG_URL`; default trafilatura's CLI); its front matter keeps the URL
-//! and drops what changes on every run. A failed fetch or an empty extraction keeps the last good file. A page that
+//! and drops what changes on every run. Pages whose text only their scripts make go through a renderer (`render` =
+//! auto: when the plain page's text is shorter than `render_min`; always: every HTML page, without a conditional
+//! request): each `renderer` (a URL prefix, the page's URL appended) in turn until one gives enough text, e.g. the
+//! service in backends/renderer; kurag-sync itself has no browser. A failed fetch or an empty extraction keeps the last good file. A page that
 //! answers 404 / 410 three runs in a row, or that the lists no longer name, is removed with `on_gone = "delete"`,
 //! kept with `on_gone = "keep"` (default). With `fetch = "reference"` nothing of the pages stays on disk: the texts go
 //! from memory to the server, and only the fetch state is kept (`Fetched::Mem`).
@@ -45,6 +48,66 @@ fn strings(t: &Table, k: &str) -> Vec<String> {
         Some(toml::Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
         _ => vec![],
     }
+}
+
+/// When pages go through a renderer (a service that returns a page's HTML after its JavaScript ran; `render`,
+/// `renderer`, `render_min`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum RenderMode {
+    Never,
+    /// plain HTTP first; the renderers when its text is shorter than `min`
+    Auto,
+    /// the renderers for every HTML page
+    Always,
+}
+
+#[derive(Debug)]
+pub struct Render {
+    pub mode: RenderMode,
+    /// URL prefixes: the page's URL, percent-encoded, is appended. Tried in order.
+    pub renderers: Vec<String>,
+    /// the fewest characters of extracted text (front matter left out) that count as the page
+    pub min: usize,
+}
+
+impl Render {
+    pub fn of(src: &Table) -> Result<Render, String> {
+        let mode = match s(src, "render").unwrap_or("never") {
+            "never" => RenderMode::Never,
+            "auto" => RenderMode::Auto,
+            "always" => RenderMode::Always,
+            other => return Err(format!("render is never, auto or always, not {other}")),
+        };
+        let renderers = strings(src, "renderer");
+        if mode != RenderMode::Never && renderers.is_empty() {
+            return Err("render needs renderer (a URL prefix, or a list of them)".into());
+        }
+        let min = src
+            .get("render_min")
+            .and_then(toml::Value::as_integer)
+            .unwrap_or(200)
+            .max(1) as usize;
+        Ok(Render { mode, renderers, min })
+    }
+}
+
+/// The characters of an extracted text without its front matter.
+pub fn text_chars(md: &str) -> usize {
+    let body = md
+        .strip_prefix("---\n")
+        .and_then(|r| r.split_once("\n---\n"))
+        .map_or(md, |(_, b)| b);
+    body.trim().chars().count()
+}
+
+/// A URL as one query value (RFC 3986 unreserved characters kept).
+pub fn percent_encode(x: &str) -> String {
+    x.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// Every http(s) URL in a text, in order, once; `<!-- -->` blocks left out.
@@ -736,6 +799,68 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
         .max(1) as usize;
     let extract = s(src, "extract").unwrap_or(DEFAULT_EXTRACT).to_string();
     let delete_gone = s(src, "on_gone") == Some("delete");
+    let render = Render::of(src).map_err(|e| format!("{name}: {e}"))?;
+    // a browser takes longer than a plain GET
+    let render_http = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+    // the HTML of `u` from each renderer in turn, extracted: (Markdown, HTML, the URL it ended at) of the first with
+    // at least `render.min` characters of text, else of the one with the most
+    let rendered = |u: &str| -> Option<(String, String, String)> {
+        let mut best: Option<(String, String, String)> = None;
+        for r in &render.renderers {
+            let html = match render_http.get(format!("{r}{}", percent_encode(u))).send() {
+                Ok(resp) if resp.status().is_success() => {
+                    let end = resp
+                        .headers()
+                        .get("x-render-url")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or(u)
+                        .to_string();
+                    match resp.text() {
+                        Ok(t) => (t, end),
+                        Err(e) => {
+                            log(&format!("{name}: {u}: renderer {r}: {e}"));
+                            continue;
+                        }
+                    }
+                }
+                Ok(resp) => {
+                    let code = resp.status().as_u16();
+                    let why = resp.text().unwrap_or_default();
+                    log(&format!(
+                        "{name}: {u}: renderer {r}: HTTP {code} {}",
+                        why.lines().next().unwrap_or("")
+                    ));
+                    continue;
+                }
+                Err(e) => {
+                    log(&format!("{name}: {u}: renderer {r}: {e}"));
+                    continue;
+                }
+            };
+            let md = match run_extract(&extract, html.0.as_bytes(), u) {
+                Ok(md) => md,
+                Err(e) => {
+                    log(&format!("{name}: {u}: renderer {r}: {e}"));
+                    continue;
+                }
+            };
+            let n = text_chars(&md);
+            if n >= render.min {
+                return Some((md, html.0, html.1));
+            }
+            log(&format!(
+                "{name}: {u}: renderer {r}: {n} characters of text, fewer than render_min ({})",
+                render.min
+            ));
+            if best.as_ref().is_none_or(|b| text_chars(&b.0) < n) {
+                best = Some((md, html.0, html.1));
+            }
+        }
+        best
+    };
 
     // which pages
     let mut urls: Vec<Page> = strings(src, "urls").into_iter().map(Page::plain).collect();
@@ -908,7 +1033,8 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
         };
         let mut entry = old.as_object().cloned().unwrap_or_default();
         let mut used = from.clone();
-        let mut sent = ask(&from, true);
+        // rendered every time: a script page's shell can stay the same while what it shows changes
+        let mut sent = ask(&from, render.mode != RenderMode::Always);
         if let (Some(alt), Ok(r)) = (&page.alt, &sent)
             && (r.status().as_u16() == 404 || r.status().as_u16() == 410)
             && from != *alt
@@ -1014,16 +1140,66 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
         } else if kind.starts_with("text/plain") || kind.contains("markdown") {
             (body, if kind.contains("markdown") { ".md" } else { ".txt" })
         } else {
-            match run_extract(&extract, &body, &used) {
-                Ok(md) if md.trim().len() > 20 => (tidy_with(&md, &used, &page.meta).into_bytes(), ".md"),
-                Ok(_) => {
+            // the plain page's text (not asked for with render = "always"), and the renderers' when it is too short
+            let plain = if render.mode == RenderMode::Always {
+                None
+            } else {
+                match run_extract(&extract, &body, &used) {
+                    Ok(md) => Some(md),
+                    Err(e) => {
+                        log(&format!("{name}: {url}: {e}"));
+                        None
+                    }
+                }
+            };
+            let short = plain.as_ref().is_none_or(|md| text_chars(md) < render.min);
+            let mut md = plain;
+            if render.mode != RenderMode::Never && short {
+                if let Some((r_md, r_html, r_url)) = rendered(&used) {
+                    if md.as_ref().is_none_or(|p| text_chars(p) < text_chars(&r_md)) {
+                        log(&format!(
+                            "{name}: {url}: rendered ({} characters of text)",
+                            text_chars(&r_md)
+                        ));
+                        // a crawl: the links the scripts made too
+                        if crawl.is_some() && depth_of.contains_key(url) {
+                            let more = page_links(&r_url, &r_html);
+                            let mut links: Vec<String> = entry
+                                .get("links")
+                                .and_then(Value::as_array)
+                                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                                .unwrap_or_default();
+                            for l in &more {
+                                if !links.contains(l) {
+                                    links.push(l.clone());
+                                }
+                            }
+                            if follow {
+                                let d = depth_of[url] + 1;
+                                enqueue(
+                                    &mut urls,
+                                    &mut known,
+                                    &mut depth_of,
+                                    crawl.as_ref(),
+                                    more,
+                                    d,
+                                    max_pages,
+                                    &mut left_out,
+                                );
+                            }
+                            entry.insert("links".into(), json!(links));
+                        }
+                        md = Some(r_md);
+                    }
+                } else {
+                    log(&format!("{name}: {url}: no renderer gave the page"));
+                }
+            }
+            match md {
+                Some(md) if md.trim().len() > 20 => (tidy_with(&md, &used, &page.meta).into_bytes(), ".md"),
+                _ => {
                     failed += 1;
                     log(&format!("{name}: {url}: no text extracted; the last good copy stays"));
-                    continue;
-                }
-                Err(e) => {
-                    failed += 1;
-                    log(&format!("{name}: {url}: {e}"));
                     continue;
                 }
             }
@@ -1161,7 +1337,7 @@ mod tests {
     }
 
     /// A small site on 127.0.0.1: every page has an ETag, a request that sends it back gets 304. The paths asked
-    /// are recorded.
+    /// are recorded. A path ending in `*` answers every path it begins.
     fn site(pages: &'static [(&'static str, &'static str)]) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{BufRead, BufReader};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1184,7 +1360,10 @@ mod tests {
                 }
                 log.lock().unwrap().push(path.clone());
                 let mut c = c;
-                let reply = match pages.iter().find(|(p, _)| *p == path) {
+                let reply = match pages
+                    .iter()
+                    .find(|(p, _)| *p == path || p.strip_suffix('*').is_some_and(|pre| path.starts_with(pre)))
+                {
                     Some(_) if cond => {
                         "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n".to_string()
                     }
@@ -1280,6 +1459,92 @@ mod tests {
         // max_pages 2: the crawl is cut, and the pages it did not reach are not deleted though on_gone = delete
         let got = keys(fetch(&cfg(2), &cache, None).unwrap());
         assert_eq!(got.len(), 4, "{got:?}");
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn render_settings() {
+        assert_eq!(text_chars("---\nurl: x\n---\n  abc \n"), 3);
+        assert_eq!(text_chars("no front matter"), 15);
+        assert_eq!(
+            percent_encode("https://a.example/p?q=1&r=ü"),
+            "https%3A%2F%2Fa.example%2Fp%3Fq%3D1%26r%3D%C3%BC"
+        );
+        let r = Render::of(&"".parse().unwrap()).unwrap();
+        assert_eq!((r.mode, r.min), (RenderMode::Never, 200));
+        assert!(Render::of(&"render = \"auto\"".parse().unwrap()).is_err()); // no renderer
+        assert!(Render::of(&"render = \"sometimes\"\nrenderer = \"x\"".parse().unwrap()).is_err());
+        let r = Render::of(
+            &"render = \"always\"\nrenderer = [\"a\", \"b\"]\nrender_min = 50"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!((r.mode, r.renderers.len(), r.min), (RenderMode::Always, 2, 50));
+    }
+
+    #[test]
+    fn render_pages() {
+        // /app is a script page (its plain HTML has little text); /r1 is a renderer that fails (404), /r2 one that
+        // renders. extract = cat: the HTML is the "text", so its length decides.
+        static PAGES: [(&str, &str); 3] = [
+            ("/app", r#"<div id="root"></div><script src="app.js"></script>"#),
+            (
+                "/plain",
+                "<p>a plain page whose own HTML already has enough text to be kept as it is, no renderer needed</p>",
+            ),
+            (
+                "/r2*",
+                "<h1>Rendered</h1><p>the text the page's scripts made, long enough to count as the page itself</p>",
+            ),
+        ];
+        let (base, asked) = site(&PAGES);
+        let cache = std::env::temp_dir().join(format!("kurag-render-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let cfg = |mode: &str| -> Table {
+            format!(
+                "name = \"r\"\nfetch = \"reference\"\nextract = \"cat\"\ninterval = 0.0\n\
+                 urls = [\"{base}/app\", \"{base}/plain\"]\nrender = \"{mode}\"\nrender_min = 80\n\
+                 renderer = [\"{base}/r1?u=\", \"{base}/r2?u=\"]\n"
+            )
+            .parse()
+            .unwrap()
+        };
+        let texts = |f: Fetched| match f {
+            Fetched::Mem(m) => m,
+            Fetched::Dir(_) => panic!("reference"),
+        };
+        let renders = |a: &std::sync::Mutex<Vec<String>>, page: &str| {
+            let enc = percent_encode(&format!("{base}{page}"));
+            a.lock().unwrap().iter().filter(|p| p.ends_with(&enc)).count()
+        };
+        // auto: /app is rendered (r1 failed, r2 gave it), /plain is kept as it is
+        let got = texts(fetch(&cfg("auto"), &cache, None).unwrap());
+        let app = got.iter().find(|(k, _)| k.contains("app")).unwrap().1.clone().unwrap();
+        assert!(app.contains("Rendered"), "{app}");
+        let plain = got
+            .iter()
+            .find(|(k, _)| k.contains("plain"))
+            .unwrap()
+            .1
+            .clone()
+            .unwrap();
+        assert!(plain.contains("a plain page"));
+        assert_eq!(renders(&asked, "/app"), 2); // r1, then r2
+        assert_eq!(renders(&asked, "/plain"), 0);
+        // always: both pages go to the renderers, without a conditional request (no 304 for the shell)
+        asked.lock().unwrap().clear();
+        let got = texts(fetch(&cfg("always"), &cache, None).unwrap());
+        assert!(renders(&asked, "/plain") >= 1);
+        // /plain's text is now the rendered one: changed
+        let plain = got
+            .iter()
+            .find(|(k, _)| k.contains("plain"))
+            .unwrap()
+            .1
+            .clone()
+            .unwrap();
+        assert!(plain.contains("Rendered"));
         std::fs::remove_dir_all(&cache).unwrap();
     }
 

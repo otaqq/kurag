@@ -13,6 +13,7 @@ crates/kurag-sync/    the client: sources -> chunks -> server (run, status, shel
 ui/                   the browser view: plain HTML/CSS/ES modules built into the server (cargo feature "ui"); ui/vendor/ holds Preact, htm and Cytoscape.js
 tests/contract/       black-box HTTP tests, fake-embed (a stand-in embedding API) and compare (two servers side by side)
 backends/txtai/       kurag-txtai: txtai's ANN behind a small HTTP API (Python), own Dockerfile
+backends/renderer/    kurag-renderer: a page's HTML after its JavaScript ran (Python, Playwright), own Dockerfile
 docker/               Dockerfile (image, binaries) and compose.yaml
 charts/kurag/         Helm chart
 dist/systemd/         example units
