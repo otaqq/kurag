@@ -138,7 +138,8 @@ shelves) are added by name and type, then their keys.
 
 The page shows each value with its origin (file, changed on the screen, removed on the screen), sets a value back to
 the file's, and undoes all changes to a source. Tables of names to folders or shelves (`map`, `folders`, `files`) are
-edited row by row (the name, each folder, rows added and removed, a filter); other keys as text or JSON. "Edit as
+edited row by row (the name, each folder, rows added and removed, a filter) or as indented JSON; other keys as
+text or JSON. "Edit as
 TOML" shows the whole source as a `[[source]]` block (the file's values with the changes, arrays one item per line);
 saving keeps the keys that differ from the file's as changes made on the screen, and a key taken out as removed. The
 file itself is never written. "Export the changes as TOML" gives the changed and added sources,
