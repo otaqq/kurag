@@ -88,7 +88,7 @@ const MSG = {
     rootsHelp: "Sources set on this screen point only under these. The file's roots stay in the file; roots added here are kept on the server (and shown by Export as TOML).",
     fromFile: "file", fromScreen: "added here", addRoot: "Add a root",
     addRootHelp: "Open the places, choose one folder, then its wall. A folder that holds a walled root needs the same wall.",
-    editAsToml: "Edit as TOML", editAsKeys: "Back to the keys",
+    editAsJson: "Edit as JSON", editAsRows: "Back to the rows", editAsToml: "Edit as TOML", editAsKeys: "Back to the keys",
     tomlEditHelp: "This source as TOML: the file's values with the changes made here. Saving keeps the keys that differ from the file's as changes made here (a key taken out is removed); the file itself is not written.",
     filterRows: "part of a name or a value", shownOf: (a, b) => `${a} of ${b} shown`, addRow: "Add a row", removeRow: "Remove the row", addValue: "Add a value",
     dupNames: (n) => `The same name twice: ${n}`,
@@ -187,7 +187,7 @@ const MSG = {
     rootsHelp: "この画面で設定する情報源は、この下だけを指せます。ファイルの roots はファイルに残り、ここで足した roots は server に残ります（TOML の書き出しにも出ます）。",
     fromFile: "ファイル", fromScreen: "ここで追加", addRoot: "root を足す",
     addRootHelp: "置き場所を開いてフォルダを 1 つ選び、壁を選びます。壁のある root を含むフォルダには、同じ壁が要ります。",
-    editAsToml: "TOML で編集", editAsKeys: "key の表に戻る",
+    editAsJson: "JSON で編集", editAsRows: "行の表に戻る", editAsToml: "TOML で編集", editAsKeys: "key の表に戻る",
     tomlEditHelp: "この情報源の TOML（ファイルの値に、ここでの変更を重ねたもの）。保存すると、ファイルの値と違う key を、ここでの変更として残します（消した key は「外す」になります）。ファイルそのものは書き換えません。",
     filterRows: "名前か値の一部", shownOf: (a, b) => `${b} 件のうち ${a} 件`, addRow: "行を足す", removeRow: "行を外す", addValue: "値を足す",
     dupNames: (n) => `同じ名前が 2 つあります: ${n}`,
@@ -763,23 +763,34 @@ const isTable = (v) => isObj(v) && Object.values(v).every(x => typeof x === "str
 // Edits such a table row by row: the name, each value (✕ removes, ＋ adds), rows added and removed, a filter
 function TableEdit({ v, onSave, onCancel }) {
   const [rows, setRows] = useState(() => Object.entries(v).map(([k, x]) => ({ k, vals: asList(x), arr: Array.isArray(x) })));
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(""), [json, setJson] = useState(null), [jerr, setJerr] = useState(null);
+  if (json !== null) {
+    // the same table as indented JSON
+    const saveJson = () => { let o; try { o = JSON.parse(json); } catch (e) { setJerr(e.message); return; } onSave(o); };
+    return html`<div class="tedit tomledit">
+      <p><button onClick=${() => { setJson(null); setJerr(null); }}>${t("editAsRows")}</button></p>
+      <textarea spellcheck="false" rows=${Math.min(40, 2 + (json.match(/\n/g) || []).length)} value=${json} onInput=${e => setJson(e.target.value)}></textarea>
+      ${jerr ? html`<pre class="warn">${jerr}</pre>` : null}
+      <p><button onClick=${saveJson}>${t("save")}</button> <button onClick=${onCancel}>${t("cancel")}</button></p></div>`;
+  }
   const upd = (i, f) => setRows(r => r.map((x, j) => j === i ? { ...x, ...f(x) } : x));
   const names = rows.map(r => r.k.trim()).filter(Boolean);
   const dup = [...new Set(names.filter((n, i) => names.indexOf(n) !== i))];
-  const save = () => {
+  const build = () => {
     const o = {};
     for (const r of rows) {
       const k = r.k.trim(), vals = r.vals.map(x => x.trim()).filter(Boolean);
       if (k && vals.length) o[k] = vals.length === 1 && !r.arr ? vals[0] : vals;
     }
-    onSave(o);
+    return o;
   };
+  const save = () => onSave(build());
   const ql = q.toLowerCase();
   const shown = rows.map((r, i) => [r, i]).filter(([r]) => !ql || r.k.toLowerCase().includes(ql) || r.vals.some(x => x.toLowerCase().includes(ql)));
   return html`<div class="tedit">
     <div class="toolbar"><input type="search" placeholder=${t("filterRows")} value=${q} onInput=${e => setQ(e.target.value)} />
       <span class="muted">${t("shownOf", shown.length, rows.length)}</span>
+      <button onClick=${() => setJson(JSON.stringify(build(), null, 2))}>${t("editAsJson")}</button>
       <button onClick=${save} disabled=${dup.length > 0}>${t("save")}</button><button onClick=${onCancel}>${t("cancel")}</button>
       ${dup.length ? html`<span class="warn">${t("dupNames", dup.join(", "))}</span>` : null}</div>
     <table><tbody>${shown.map(([r, i]) => html`<tr>
