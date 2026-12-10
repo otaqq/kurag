@@ -77,12 +77,40 @@ pub fn urls_in(text: &str) -> Vec<String> {
 }
 
 pub fn unescape(x: &str) -> String {
-    x.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
+    let mut out = String::with_capacity(x.len());
+    let mut rest = x;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let end = rest[..rest.len().min(12)].find(';');
+        let ent = end.map(|e| &rest[1..e]);
+        let ch = match ent {
+            Some("amp") => Some('&'),
+            Some("lt") => Some('<'),
+            Some("gt") => Some('>'),
+            Some("quot") => Some('"'),
+            Some("apos") => Some('\''),
+            Some("nbsp") => Some(' '),
+            // numeric references: &#8212; &#x2014;
+            Some(n) if n.starts_with("#x") || n.starts_with("#X") => {
+                u32::from_str_radix(&n[2..], 16).ok().and_then(char::from_u32)
+            }
+            Some(n) if n.starts_with('#') => n[1..].parse().ok().and_then(char::from_u32),
+            _ => None,
+        };
+        match (ch, end) {
+            (Some(c), Some(e)) => {
+                out.push(c);
+                rest = &rest[e + 1..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The text of every `<tag>...</tag>` (CDATA unwrapped), in order.
@@ -1170,6 +1198,14 @@ mod tests {
             }
         });
         (base, asked)
+    }
+
+    #[test]
+    fn entities() {
+        assert_eq!(
+            unescape("A &#8212; B &#x2014; &amp;lt; &#39;x&#x27; &nbsp;&bogus; & done"),
+            "A — B — &lt; 'x'  &bogus; & done"
+        );
     }
 
     #[test]
