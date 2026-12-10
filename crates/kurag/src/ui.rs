@@ -123,7 +123,18 @@ fn describe(db: &Connection, section: &str) -> Result<Value, ApiError> {
     } else {
         file.to_string()
     };
-    Ok(json!({"id": section, "label": label, "keywords_from": from, "name": name, "file": format!("{source}:{file}")}))
+    // a web page's chunks name its URL as their source (kurag-sync, #22): the view links to the page
+    let url: Option<String> = db
+        .query_row(
+            "select source from chunks where id >= ?1 and id < ?2 and source like 'http%' limit 1",
+            (format!("{section}#"), format!("{section}$")),
+            |r| r.get(0),
+        )
+        .ok();
+    Ok(
+        json!({"id": section, "label": label, "keywords_from": from, "name": name, "file": format!("{source}:{file}"),
+        "url": url}),
+    )
 }
 
 async fn namespaces(State(app): S) -> Result<Json<serde_json::Map<String, Value>>, ApiError> {

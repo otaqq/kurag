@@ -26,7 +26,7 @@ async function getJSON(url) {
 }
 
 // The file and the heading or page of a section (its label shows keywords)
-const place = (n) => (n.name ? `${n.file} · ${n.name}` : n.file);
+const place = (n) => (n.name ? `${n.url || n.file} · ${n.name}` : n.url || n.file);
 
 const TEMPLATE = `
 <div class="g-bar">
@@ -133,9 +133,19 @@ export function mount(el, { namespace: wanted, t, choose: told, visible = () => 
       const label = document.createElement("span");
       label.className = "label";
       label.textContent = h.label;
-      const file = document.createElement("span");
+      // a web page: its URL (opens the page), else the file's name
+      const file = document.createElement(h.url ? "a" : "span");
       file.className = "file";
-      file.textContent = h.file.split("/").pop();
+      if (h.url) {
+        const u = new URL(h.url);
+        file.href = h.url;
+        file.target = "_blank";
+        file.rel = "noopener noreferrer";
+        file.textContent = u.host + u.pathname;
+        file.onclick = (e) => e.stopPropagation();
+      } else {
+        file.textContent = h.file.split("/").pop();
+      }
       li.append(label, file);
       li.onclick = () => {
         if (narrow()) $("hits").hidden = true;
