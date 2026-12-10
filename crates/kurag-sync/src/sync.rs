@@ -826,8 +826,13 @@ fn fetch_git(src: &Table, env: &HashMap<String, String>, paths: &Paths) -> Resul
 
 /// A hash of the settings that go into a part's text, and of how parts are cut into chunks (CHUNKS_FORMAT). It is
 /// part of a file's stamp, so a file whose text or chunks would change although the file did not is read again.
-fn text_settings(label: &str, words: &Words) -> String {
-    sha256_hex(&format!("{label}\0{}\0{}\0{CHUNKS_FORMAT}", words.intro, words.source))
+/// A web source's parts name the page's URL (kurag #22): `web` is in the hash, so its pages were read again once.
+fn text_settings(label: &str, words: &Words, web: bool) -> String {
+    let named = if web { "\0page-url" } else { "" };
+    sha256_hex(&format!(
+        "{label}\0{}\0{}\0{CHUNKS_FORMAT}{named}",
+        words.intro, words.source
+    ))
 }
 
 /// One file in a source's report: ok with its parts, or empty when it gave no text (a scanned PDF, an empty file).
@@ -1050,7 +1055,7 @@ pub fn run(
         let mut reached = 0usize;
         let prefix = format!("{name}:");
         let label = label_of(src);
-        let settings = text_settings(&label, words);
+        let settings = text_settings(&label, words, typ == "web");
         let mut seen: HashSet<String> = HashSet::new();
         let mut pending: Vec<Pending> = Vec::new();
         let before = errors;
@@ -1613,19 +1618,21 @@ mod tests {
 
     #[test]
     fn text_settings_follow_label_and_words() {
-        let base = text_settings("a", &Words::default());
-        assert_eq!(base, text_settings("a", &Words::default()));
-        assert_ne!(base, text_settings("b", &Words::default()));
+        let base = text_settings("a", &Words::default(), false);
+        assert_eq!(base, text_settings("a", &Words::default(), false));
+        assert_ne!(base, text_settings("b", &Words::default(), false));
         let source = Words {
             source: "From: {where}".into(),
             ..Words::default()
         };
-        assert_ne!(base, text_settings("a", &source));
+        assert_ne!(base, text_settings("a", &source, false));
         let intro = Words {
             intro: "(start)".into(),
             ..Words::default()
         };
-        assert_ne!(base, text_settings("a", &intro));
+        assert_ne!(base, text_settings("a", &intro, false));
+        // a web source names the page's URL: its files are read again once
+        assert_ne!(base, text_settings("a", &Words::default(), true));
     }
 
     #[test]
