@@ -39,6 +39,17 @@ pub fn place(label: &str, rel: &str) -> String {
     }
 }
 
+/// The page a web source's file is a copy of: its front matter's `url:` (kurag-sync writes it first, web.rs
+/// `tidy_with`), when it is an http(s) URL.
+pub fn page_url(text: &str) -> Option<&str> {
+    let front = text.strip_prefix("---\n")?.split_once("\n---\n")?.0;
+    front
+        .lines()
+        .find_map(|l| l.strip_prefix("url:"))
+        .map(str::trim)
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+}
+
 fn source_line(w: &Words, label: &str, rel: &str, at: &str) -> String {
     let p = place(label, rel);
     let whole = if at.is_empty() { p } else { format!("{p} {at}") };
@@ -147,19 +158,31 @@ fn left_out(text: &str) -> bool {
 
 /// {part key: text} of one file: Markdown by section ("<path>#<section>"), PDF by page ("<path>#p.<n>"), EPUB by
 /// chapter ("<path>#ch.<n>"), other files whole ("<path>").
-pub fn parts_of(rel: &str, text: &str, w: &Words, label: &str) -> std::collections::BTreeMap<String, String> {
+/// With `shown` (a web page's URL), the parts say they come from it instead of "<label>/<rel>"; the keys stay
+/// "<rel>#...".
+pub fn parts_of(
+    rel: &str,
+    text: &str,
+    w: &Words,
+    label: &str,
+    shown: Option<&str>,
+) -> std::collections::BTreeMap<String, String> {
+    let (label, named) = match shown {
+        Some(s) => ("", s),
+        None => (label, rel),
+    };
     let low = rel.to_lowercase();
     let mut out = std::collections::BTreeMap::new();
     if low.ends_with(".pdf") || low.ends_with(".epub") {
         let unit = if low.ends_with(".pdf") { "p" } else { "ch" };
-        for (name, part) in split_pages(text, w, label, rel, unit) {
+        for (name, part) in split_pages(text, w, label, named, unit) {
             out.insert(format!("{rel}#{name}"), part);
         }
     } else if low.ends_with(".md") {
         if left_out(text) {
             return out;
         }
-        for (name, part) in split_markdown(text, w, label, rel) {
+        for (name, part) in split_markdown(text, w, label, named) {
             out.insert(format!("{rel}#{name}"), part);
         }
     } else {
@@ -345,12 +368,28 @@ mod tests {
             assert!(!left_out(md), "{md:?}");
         }
         let w = Words::default();
-        assert!(parts_of("a.md", "---\nrag: false\n---\n## A\n\nbody\n", &w, "x").is_empty());
+        assert!(parts_of("a.md", "---\nrag: false\n---\n## A\n\nbody\n", &w, "x", None).is_empty());
         assert_eq!(
-            parts_of("a.md", "---\nrag: true\n---\n\n## A\n\nbody\n", &w, "x").len(),
+            parts_of("a.md", "---\nrag: true\n---\n\n## A\n\nbody\n", &w, "x", None).len(),
             2
         );
-        assert_eq!(parts_of("a.txt", "---\nrag: false\n---\n", &w, "x").len(), 1);
+        assert_eq!(parts_of("a.txt", "---\nrag: false\n---\n", &w, "x", None).len(), 1);
+    }
+
+    #[test]
+    fn web_pages_name_their_url() {
+        let md = "---\nurl: https://docs.example/guide/a.html\ntitle: A\n---\n# A\n\n## Install\n\nrun it\n";
+        assert_eq!(page_url(md), Some("https://docs.example/guide/a.html"));
+        assert_eq!(page_url("---\nurl: file:///x\n---\nbody"), None);
+        assert_eq!(page_url("# no front matter\nurl: https://x/"), None);
+        let w = Words::default();
+        let p = parts_of("docs.example/guide/a.md", md, &w, "web/w", page_url(md));
+        let (key, text) = p.iter().find(|(k, _)| k.ends_with("#Install")).unwrap();
+        assert_eq!(key, "docs.example/guide/a.md#Install"); // keys stay the file's
+        assert!(text.contains("Source: https://docs.example/guide/a.html"), "{text}");
+        assert!(!text.contains("web/w/"));
+        let p = parts_of("docs.example/guide/a.md", md, &w, "web/w", None);
+        assert!(p.values().any(|t| t.contains("Source: web/w/docs.example/guide/a.md")));
     }
 
     #[test]

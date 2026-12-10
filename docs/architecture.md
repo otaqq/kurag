@@ -273,7 +273,7 @@ flowchart LR
   `.rag.toml` may not move a file into or out of them; a broken or wrong one stops the files under it.
 - **Parts and ids**: Markdown by `## ` (not inside code fences; the text before the first section is
   `[text] intro`; a repeated heading gets ` (2)`), PDF by page (`#p.<n>`), EPUB by chapter (`#ch.<n>`), other files
-  whole. Each part starts with the title and `[text] source` (`{where}` = label/path and page). Pages with fewer
+  whole. Each part starts with the title and `[text] source` (`{where}` = label/path and page; a web page's URL). Pages with fewer
   than 50 letters are left out (scans without a text layer). Chunks of at most 1,500 characters at paragraph
   breaks; ids `<source>:<path>#<section>#<n>`.
 - **The same bytes as Python**: a part sent before is recognised by the sha256 of its text, so the text must come

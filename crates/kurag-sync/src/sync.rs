@@ -1216,7 +1216,14 @@ pub fn run(
                 stamps.insert(fkey, stamp);
                 (text, mtime_ns as f64 / 1e9)
             };
-            let file_parts = parts_of(rel, &text, words, &label);
+            // a web page's parts and chunks say they come from the page's URL (its front matter), not the cached file
+            let url = if typ == "web" {
+                crate::split::page_url(&text).map(String::from)
+            } else {
+                None
+            };
+            let from = url.clone().unwrap_or_else(|| place(&label, rel));
+            let file_parts = parts_of(rel, &text, words, &label, url.as_deref());
             if reporting {
                 let n = if text.trim().is_empty() { 0 } else { file_parts.len() };
                 report.push(file_report(rel, &ns, n, true, mtime));
@@ -1237,7 +1244,7 @@ pub fn run(
                 let docs: Vec<Value> = chunks(&ptext)
                     .into_iter()
                     .enumerate()
-                    .map(|(i, c)| json!({"id": format!("{key}#{i}"), "text": c, "source": place(&label, rel)}))
+                    .map(|(i, c)| json!({"id": format!("{key}#{i}"), "text": c, "source": from}))
                     .collect();
                 let old_ns = old.map(|o| o["namespace"].as_str().unwrap_or(&ns).to_string());
                 pending.push((key, sha, ns.clone(), old_ns, docs));

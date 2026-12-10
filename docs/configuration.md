@@ -342,12 +342,14 @@ page's HTML on stdin and writes Markdown on stdout, with the URL in `KURAG_URL`;
 (Python, `pip install trafilatura`; the image's target `sync` has it), chosen because it kept headings and code
 intact on Japanese technical pages where others broke them (measured on 12 pages, 2026-12). Its front matter keeps
 `url:` and drops what changes on every fetch, so the page's URL and title are in the first chunk and an unchanged
-page stays unchanged. PDFs and plain text are kept as they are and read as other files. A failed fetch, an error of
+page stays unchanged. A web page's parts and chunks name the page's URL as where they come from (`[text] source`'s
+`{where}` and each chunk's `source`, which search results and answers show), not the cached file; the keys stay the
+file's. (Before kurag #22 they named the cached file: such pages are sent again once, on the next run.) PDFs and plain text are kept as they are and read as other files. A failed fetch, an error of
 the command or an empty extraction keeps the last good copy. Relative links of a feed (some Atom feeds write `/post/`) are taken against the feed's URL. When a feed or a sitemap cannot be read in a run, the pages it named before are not taken as no longer named (`on_gone = "delete"` waits for a run that read every list). The pages are fetched in a dry run too (nothing is
 sent). **`fetch = "reference"`** keeps no copy of the pages: each page is fetched, made Markdown and chunked in memory
 and sent to the server, and only the fetch state stays on disk (URL, ETag, Last-Modified, the hash of the text, in
 `cache/web/<name>/state.json`); a PDF is on disk only while pdftotext reads it. The knowledge is the server's
-(chunks, vectors, the knowledge graph); search results point to the page's URL (the front matter). Any source can
+(chunks, vectors, the knowledge graph). Any source can
 switch either way: switching to reference removes the copies and sends nothing again (the texts' hashes are the
 same). The price: a page that changed is fetched again, a change of the chunk format cannot re-read unchanged pages
 (delete `state.json` to fetch everything again), and a page gone from the web cannot be read again. Use it where the
