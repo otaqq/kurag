@@ -49,48 +49,6 @@ pub fn answer(ask: &Value, cfg: &Table, cache: &Path) -> Value {
     r.unwrap_or_else(|e| json!({"error": e}))
 }
 
-/// The value of an attribute in a tag's text (`<link rel="x" href='y'>`), entities as they are.
-fn attr(tag: &str, name: &str) -> Option<String> {
-    let low = tag.to_lowercase();
-    let mut from = 0;
-    while let Some(i) = low[from..].find(name) {
-        let at = from + i;
-        from = at + name.len();
-        // a whole attribute name: after a space, followed by =
-        if !low[..at].ends_with([' ', '\t', '\n']) {
-            continue;
-        }
-        let rest = tag[from..].trim_start();
-        let Some(rest) = rest.strip_prefix('=') else { continue };
-        let rest = rest.trim_start();
-        return match rest.chars().next() {
-            Some(q @ ('"' | '\'')) => rest[1..].split(q).next().map(|v| v.replace("&amp;", "&")),
-            _ => rest.split([' ', '>', '\t', '\n']).next().map(String::from),
-        };
-    }
-    None
-}
-
-/// The opening tags `<name ...>` of an HTML text.
-fn tags<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
-    let low = html.to_lowercase();
-    let open = format!("<{name}");
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(i) = low[from..].find(&open) {
-        let a = from + i;
-        let after = a + open.len();
-        from = after;
-        if !low[after..].starts_with([' ', '\t', '\n', '>']) {
-            continue;
-        }
-        let Some(gt) = low[a..].find('>') else { break };
-        out.push(&html[a..a + gt + 1]);
-        from = a + gt + 1;
-    }
-    out
-}
-
 fn is_feed(kind: &str, body: &str) -> bool {
     let head: String = body.trim_start().chars().take(600).collect::<String>().to_lowercase();
     kind.contains("rss") || kind.contains("atom") || head.contains("<rss") || head.contains("<feed")
@@ -173,7 +131,7 @@ pub fn look(url: &str) -> Result<Value, String> {
         out["is"] = json!("pdf");
     } else {
         out["is"] = json!("page");
-        if let Some(t) = tags(&body, "title").first() {
+        if let Some(t) = web::tags(&body, "title").first() {
             let low = body.to_lowercase();
             let a = low.find(&t.to_lowercase()).unwrap_or(0) + t.len();
             if let Some(b) = low[a..].find("</title>") {
@@ -181,14 +139,14 @@ pub fn look(url: &str) -> Result<Value, String> {
             }
         }
         // the feeds the page names
-        let named: Vec<String> = tags(&body, "link")
+        let named: Vec<String> = web::tags(&body, "link")
             .into_iter()
             .filter(|t| {
-                let ty = attr(t, "type").unwrap_or_default().to_lowercase();
-                attr(t, "rel").is_some_and(|r| r.to_lowercase().contains("alternate"))
+                let ty = web::attr(t, "type").unwrap_or_default().to_lowercase();
+                web::attr(t, "rel").is_some_and(|r| r.to_lowercase().contains("alternate"))
                     && (ty.contains("rss") || ty.contains("atom"))
             })
-            .filter_map(|t| attr(t, "href").and_then(|h| web::absolute(&end, &h)))
+            .filter_map(|t| web::attr(t, "href").and_then(|h| web::absolute(&end, &h)))
             .collect();
         for f in named.iter().take(4) {
             match get(f) {
@@ -198,24 +156,7 @@ pub fn look(url: &str) -> Result<Value, String> {
             }
         }
         // links to the same site (no fragments, each once, not the page itself)
-        let host = reqwest::Url::parse(&end)
-            .ok()
-            .and_then(|u| u.host_str().map(String::from));
-        let mut links: Vec<String> = Vec::new();
-        for t in tags(&body, "a") {
-            let Some(h) = attr(t, "href") else { continue };
-            let Some(mut u) = web::absolute(&end, &h).and_then(|u| reqwest::Url::parse(&u).ok()) else {
-                continue;
-            };
-            u.set_fragment(None);
-            if u.host_str().map(String::from) != host || !matches!(u.scheme(), "http" | "https") {
-                continue;
-            }
-            let u = u.to_string();
-            if u != end && !links.contains(&u) {
-                links.push(u);
-            }
-        }
+        let links = web::page_links(&end, &body);
         out["links"] = json!({"count": links.len(), "urls": links.iter().take(LINKS_SHOWN).collect::<Vec<_>>()});
     }
     // the site's sitemap when robots.txt names none
@@ -407,11 +348,11 @@ mod tests {
     #[test]
     fn html_bits() {
         let t = r#"<link rel="alternate" type='application/rss+xml' href="/feed.xml?a=1&amp;b=2">"#;
-        assert_eq!(attr(t, "href").as_deref(), Some("/feed.xml?a=1&b=2"));
-        assert_eq!(attr(t, "type").as_deref(), Some("application/rss+xml"));
-        assert_eq!(attr("<a data-href=\"x\" href=y>", "href").as_deref(), Some("y"));
+        assert_eq!(web::attr(t, "href").as_deref(), Some("/feed.xml?a=1&b=2"));
+        assert_eq!(web::attr(t, "type").as_deref(), Some("application/rss+xml"));
+        assert_eq!(web::attr("<a data-href=\"x\" href=y>", "href").as_deref(), Some("y"));
         let html = "<A HREF=\"/a\">a</A><abbr>x</abbr><a\nhref='/b'>b</a>";
-        assert_eq!(tags(html, "a").len(), 2);
+        assert_eq!(web::tags(html, "a").len(), 2);
         assert!(is_feed("", "<?xml version=\"1.0\"?><rss>") && !is_feed("text/html", "<html>"));
         assert!(is_sitemap("<?xml version=\"1.0\"?>\n<urlset xmlns=\"x\">"));
         assert_eq!(split_front("---\ntitle: T\n---\nbody"), ("title: T", "body"));

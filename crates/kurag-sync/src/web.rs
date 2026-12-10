@@ -123,6 +123,157 @@ pub fn absolute(base: &str, link: &str) -> Option<String> {
     reqwest::Url::parse(base).ok()?.join(link).ok().map(String::from)
 }
 
+/// The value of an attribute in a tag's text (`<link rel="x" href='y'>`), entities as they are.
+pub fn attr(tag: &str, name: &str) -> Option<String> {
+    let low = tag.to_lowercase();
+    let mut from = 0;
+    while let Some(i) = low[from..].find(name) {
+        let at = from + i;
+        from = at + name.len();
+        // a whole attribute name: after a space, followed by =
+        if !low[..at].ends_with([' ', '\t', '\n']) {
+            continue;
+        }
+        let rest = tag[from..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else { continue };
+        let rest = rest.trim_start();
+        return match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].split(q).next().map(|v| v.replace("&amp;", "&")),
+            _ => rest.split([' ', '>', '\t', '\n']).next().map(String::from),
+        };
+    }
+    None
+}
+
+/// The opening tags `<name ...>` of an HTML text.
+pub fn tags<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
+    let low = html.to_lowercase();
+    let open = format!("<{name}");
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = low[from..].find(&open) {
+        let a = from + i;
+        let after = a + open.len();
+        from = after;
+        if !low[after..].starts_with([' ', '\t', '\n', '>']) {
+            continue;
+        }
+        let Some(gt) = low[a..].find('>') else { break };
+        out.push(&html[a..a + gt + 1]);
+        from = a + gt + 1;
+    }
+    out
+}
+
+/// The links of an HTML page to its own host, as absolute URLs: http(s) only, without fragments, each once, not
+/// the page itself.
+pub fn page_links(page: &str, html: &str) -> Vec<String> {
+    let host = reqwest::Url::parse(page)
+        .ok()
+        .and_then(|u| u.host_str().map(String::from));
+    let me = reqwest::Url::parse(page).map(|mut u| {
+        u.set_fragment(None);
+        u.to_string()
+    });
+    let mut links: Vec<String> = Vec::new();
+    for t in tags(html, "a") {
+        let Some(h) = attr(t, "href") else { continue };
+        let Some(mut u) = absolute(page, &h).and_then(|u| reqwest::Url::parse(&u).ok()) else {
+            continue;
+        };
+        u.set_fragment(None);
+        if u.host_str().map(String::from) != host || !matches!(u.scheme(), "http" | "https") {
+            continue;
+        }
+        let u = u.to_string();
+        if me.as_ref().ok() != Some(&u) && !links.contains(&u) {
+            links.push(u);
+        }
+    }
+    links
+}
+
+/// What a crawl follows (`[source.crawl]`): links of the pages reached from `start`, up to `depth` links away, on
+/// the start pages' hosts, matching `include` (default: under a start page's folder) and no `exclude`.
+pub struct Crawl {
+    pub start: Vec<String>,
+    pub depth: usize,
+    include: Vec<String>,
+    exclude: Vec<String>,
+    hosts: Vec<String>,
+}
+
+/// Files that are not pages (pictures, archives, styles, scripts, media)
+const NOT_PAGES: [&str; 22] = [
+    ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".css", ".js", ".zip", ".gz", ".tgz", ".tar", ".xz",
+    ".mp3", ".mp4", ".webm", ".woff", ".woff2", ".ttf", ".exe", ".dmg",
+];
+
+impl Crawl {
+    pub fn of(src: &Table) -> Result<Option<Crawl>, String> {
+        let Some(t) = src.get("crawl") else { return Ok(None) };
+        let t = t.as_table().ok_or("crawl is a table: start, depth, include, exclude")?;
+        let start = strings(t, "start");
+        if start.is_empty() {
+            return Err("crawl needs start (a URL or a list)".into());
+        }
+        let mut hosts = Vec::new();
+        let mut folders = Vec::new();
+        for s in &start {
+            let u = reqwest::Url::parse(s).map_err(|e| format!("crawl start {s}: {e}"))?;
+            if !matches!(u.scheme(), "http" | "https") {
+                return Err(format!("crawl start {s}: http or https"));
+            }
+            hosts.push(u.host_str().unwrap_or("").to_string());
+            // the folder of the start page: https://site/docs/ stays https://site/docs/, https://site/a/b.html is https://site/a/
+            folders.push(s[..s.rfind('/').map_or(s.len(), |i| i + 1)].to_string());
+        }
+        let depth = match t.get("depth") {
+            None => 2,
+            Some(v) => v.as_integer().filter(|d| *d >= 0).ok_or("crawl depth is 0 or more")? as usize,
+        };
+        let include = strings(t, "include");
+        Ok(Some(Crawl {
+            start,
+            depth,
+            include: if include.is_empty() { folders } else { include },
+            exclude: strings(t, "exclude"),
+            hosts,
+        }))
+    }
+
+    /// Whether a link is followed: a start page's host, an include pattern, no exclude pattern, not a file that is
+    /// not a page. A pattern is a URL prefix, or with `*` (any characters) a whole-URL pattern.
+    pub fn follows(&self, url: &str) -> bool {
+        let Ok(u) = reqwest::Url::parse(url) else { return false };
+        let path = u.path().to_lowercase();
+        self.hosts.iter().any(|h| u.host_str() == Some(h.as_str()))
+            && !NOT_PAGES.iter().any(|e| path.ends_with(e))
+            && self.include.iter().any(|p| matches_pattern(url, p))
+            && !self.exclude.iter().any(|p| matches_pattern(url, p))
+    }
+}
+
+/// A URL prefix, or with `*` a pattern of the whole URL (`*` any characters).
+fn matches_pattern(url: &str, pattern: &str) -> bool {
+    if !pattern.contains('*') {
+        return url.starts_with(pattern);
+    }
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !url.starts_with(first) || url.len() < first.len() + last.len() || !url.ends_with(last) {
+        return false;
+    }
+    let mut rest = &url[first.len()..url.len() - last.len()];
+    for p in &parts[1..parts.len() - 1] {
+        match rest.find(p) {
+            Some(i) => rest = &rest[i + p.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
 /// The pages of a feed: RSS `<item><link>`, Atom `<entry><link href>` (rel alternate or none).
 pub fn feed_links(xml: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -482,6 +633,35 @@ pub enum Fetched {
 
 /// Fetches the source's pages into `<cache>/web/<name>` (or, for reference, into memory). `judge` decides on the
 /// borderline papers of `[source.papers]` (none: they are left out).
+/// Adds the links a crawl follows to the pages of this run, `depth` links away, up to `max` pages in all; the ones
+/// over that are counted in `left_out`.
+#[allow(clippy::too_many_arguments)]
+fn enqueue(
+    urls: &mut Vec<Page>,
+    known: &mut std::collections::HashSet<String>,
+    depth_of: &mut HashMap<String, usize>,
+    crawl: Option<&Crawl>,
+    links: Vec<String>,
+    depth: usize,
+    max: usize,
+    left_out: &mut usize,
+) {
+    let Some(c) = crawl else { return };
+    for l in links {
+        if known.contains(&l) || !c.follows(&l) {
+            continue;
+        }
+        if urls.len() >= max {
+            *left_out += 1;
+            known.insert(l);
+            continue;
+        }
+        known.insert(l.clone());
+        depth_of.insert(l.clone(), depth);
+        urls.push(Page::plain(l));
+    }
+}
+
 pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>) -> Result<Fetched, String> {
     let name = s(src, "name").unwrap_or("web");
     let dir = cache.join("web").join(name);
@@ -531,6 +711,10 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
 
     // which pages
     let mut urls: Vec<Page> = strings(src, "urls").into_iter().map(Page::plain).collect();
+    let crawl = Crawl::of(src).map_err(|e| format!("{name}: {e}"))?;
+    if let Some(c) = &crawl {
+        urls.extend(c.start.iter().cloned().map(Page::plain));
+    }
     for f in strings(src, "links") {
         let text = std::fs::read_to_string(&f).map_err(|e| format!("{name}: links {f}: {e}"))?;
         urls.extend(urls_in(&text).into_iter().map(Page::plain));
@@ -633,8 +817,25 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
     let mut robots: HashMap<String, Robots> = HashMap::new();
     let mut last_at: HashMap<String, Instant> = HashMap::new();
     let (mut fetched, mut same, mut failed) = (0usize, 0usize, 0usize);
-    for page in &urls {
+    // a crawl: how many links away each page it reached is (the start pages 0), and links it could not take
+    let mut depth_of: HashMap<String, usize> = HashMap::new();
+    if let Some(c) = &crawl {
+        for u in &c.start {
+            depth_of.insert(u.clone(), 0);
+        }
+    }
+    let mut known: std::collections::HashSet<String> = urls.iter().map(|p| p.url.clone()).collect();
+    let mut left_out = 0usize;
+    let mut next = 0;
+    while next < urls.len() {
+        let page = urls[next].clone();
+        next += 1;
         let url = &page.url;
+        // a page of the crawl: its links are followed after it (from the page, or kept from the last run)
+        let follow = match (&crawl, depth_of.get(url)) {
+            (Some(c), Some(d)) => *d < c.depth,
+            _ => false,
+        };
         let Ok(parsed) = reqwest::Url::parse(url) else {
             log(&format!("{name}: not a URL: {url}"));
             continue;
@@ -692,6 +893,8 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
             Ok(r) => r,
             Err(e) => {
                 failed += 1;
+                // a crawl's page not read: the pages under it are not taken as gone this run
+                partial |= follow;
                 log(&format!("{name}: {url}: {e}"));
                 continue;
             }
@@ -700,10 +903,29 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
         if status == 304 {
             same += 1;
             entry.insert("gone".into(), json!(0));
+            if follow {
+                let kept: Vec<String> = entry
+                    .get("links")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let d = depth_of[url] + 1;
+                enqueue(
+                    &mut urls,
+                    &mut known,
+                    &mut depth_of,
+                    crawl.as_ref(),
+                    kept,
+                    d,
+                    max_pages,
+                    &mut left_out,
+                );
+            }
             state.insert(url.clone(), Value::Object(entry));
             continue;
         }
         if status == 404 || status == 410 {
+            partial |= follow;
             let n = entry.get("gone").and_then(Value::as_i64).unwrap_or(0) + 1;
             entry.insert("gone".into(), json!(n));
             log(&format!("{name}: {url}: HTTP {status} ({n} run(s) in a row)"));
@@ -719,9 +941,11 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
         }
         if !resp.status().is_success() {
             failed += 1;
+            partial |= follow;
             log(&format!("{name}: {url}: HTTP {status}; the last good copy stays"));
             continue;
         }
+        let final_url = resp.url().to_string();
         let header = |h: &str| resp.headers().get(h).and_then(|v| v.to_str().ok()).map(String::from);
         let (etag, modified) = (header("etag"), header("last-modified"));
         let kind = header("content-type").unwrap_or_default().to_lowercase();
@@ -733,6 +957,29 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
                 continue;
             }
         };
+        // a crawl's page: its links, kept for the runs that find it unchanged (304, no body)
+        let is_html = !(kind.contains("pdf") || body.starts_with(b"%PDF") || kind.starts_with("text/plain"));
+        if crawl.is_some() && depth_of.contains_key(url) {
+            let links = if is_html {
+                page_links(&final_url, &String::from_utf8_lossy(&body))
+            } else {
+                Vec::new()
+            };
+            if follow {
+                let d = depth_of[url] + 1;
+                enqueue(
+                    &mut urls,
+                    &mut known,
+                    &mut depth_of,
+                    crawl.as_ref(),
+                    links.clone(),
+                    d,
+                    max_pages,
+                    &mut left_out,
+                );
+            }
+            entry.insert("links".into(), json!(links));
+        }
         // what is kept: Markdown from HTML, a PDF or a text as they are
         let (bytes, ext) = if kind.contains("pdf") || body.starts_with(b"%PDF") {
             (body, ".pdf")
@@ -801,6 +1048,13 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
             };
         }
         state.insert(url.clone(), Value::Object(entry));
+    }
+    if left_out > 0 {
+        // the pages the crawl did not reach are not gone
+        partial = true;
+        log(&format!(
+            "{name}: crawl: {left_out} more link(s) found than max_pages ({max_pages}) allows; not taken this run"
+        ));
     }
     // pages the lists no longer name
     let named: std::collections::HashSet<&String> = urls.iter().map(|p| &p.url).collect();
@@ -876,6 +1130,121 @@ mod tests {
         );
         let map = "<urlset><url><loc> https://s/a </loc></url><url><loc>https://s/b</loc></url></urlset>";
         assert_eq!(tag_texts(map, "loc"), ["https://s/a", "https://s/b"]);
+    }
+
+    /// A small site on 127.0.0.1: every page has an ETag, a request that sends it back gets 304. The paths asked
+    /// are recorded.
+    fn site(pages: &'static [(&'static str, &'static str)]) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                let mut r = BufReader::new(c.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = r.read_line(&mut first);
+                let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let mut cond = false;
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                    cond |= h.to_lowercase().starts_with("if-none-match");
+                }
+                log.lock().unwrap().push(path.clone());
+                let mut c = c;
+                let reply = match pages.iter().find(|(p, _)| *p == path) {
+                    Some(_) if cond => {
+                        "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n".to_string()
+                    }
+                    Some((_, body)) => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    ),
+                    None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                };
+                let _ = c.write_all(reply.as_bytes());
+            }
+        });
+        (base, asked)
+    }
+
+    #[test]
+    fn crawl_patterns_and_links() {
+        assert!(matches_pattern("https://s/docs/a", "https://s/docs/"));
+        assert!(matches_pattern("https://s/docs/v1/api/x", "https://s/docs/*/api/*"));
+        assert!(!matches_pattern("https://s/blog/x", "https://s/docs/*"));
+        let t: Table = "[crawl]\nstart = \"https://s.example/docs/intro.html\"\nexclude = [\"*/old/*\"]"
+            .parse()
+            .unwrap();
+        let c = Crawl::of(&t).unwrap().unwrap();
+        assert_eq!(c.depth, 2);
+        assert!(c.follows("https://s.example/docs/b.html"));
+        assert!(!c.follows("https://s.example/blog/b.html")); // outside the start's folder
+        assert!(!c.follows("https://other.example/docs/b.html"));
+        assert!(!c.follows("https://s.example/docs/old/b.html"));
+        assert!(!c.follows("https://s.example/docs/pic.PNG"));
+        assert!(Crawl::of(&"[crawl]\ndepth = 1".parse().unwrap()).is_err());
+        let html = r#"<a href="b.html#top">b</a><a href="/docs/intro.html">me</a><a href="https://x.example/">x</a><a href="b.html">again</a>"#;
+        assert_eq!(
+            page_links("https://s.example/docs/intro.html", html),
+            ["https://s.example/docs/b.html"]
+        );
+    }
+
+    #[test]
+    fn crawl_a_site() {
+        static PAGES: [(&str, &str); 6] = [
+            (
+                "/docs/",
+                r#"<a href="a.html">a</a> <a href="b.html">b</a> <a href="/blog/x">out</a> <a href="pic.png">p</a>"#,
+            ),
+            ("/docs/a.html", r#"<p>page a, long enough</p><a href="c.html">c</a>"#),
+            ("/docs/b.html", "<p>page b, long enough to keep</p>"),
+            ("/docs/c.html", r#"<p>page c, long enough</p><a href="d.html">d</a>"#),
+            ("/docs/d.html", "<p>page d, three links away</p>"),
+            ("/blog/x", "<p>not under docs</p>"),
+        ];
+        let (base, asked) = site(&PAGES);
+        let cache = std::env::temp_dir().join(format!("kurag-crawl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let cfg = |max: usize| -> Table {
+            format!(
+                "name = \"c\"\nfetch = \"reference\"\nextract = \"cat\"\ninterval = 0.0\nmax_pages = {max}\n\
+                 on_gone = \"delete\"\n[crawl]\nstart = \"{base}/docs/\"\ndepth = 2\n"
+            )
+            .parse()
+            .unwrap()
+        };
+        let keys = |f: Fetched| match f {
+            Fetched::Mem(m) => m.into_iter().map(|(k, v)| (k, v.is_some())).collect::<Vec<_>>(),
+            Fetched::Dir(_) => panic!("reference"),
+        };
+        // depth 2: the start, a and b, then c; not d (three away), not the blog, not the picture
+        let got = keys(fetch(&cfg(10), &cache, None).unwrap());
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert!(got.iter().all(|(_, new)| *new));
+        let asked_paths = |a: &std::sync::Mutex<Vec<String>>| a.lock().unwrap().clone();
+        let first = asked_paths(&asked);
+        assert!(
+            !first
+                .iter()
+                .any(|p| p == "/docs/d.html" || p == "/blog/x" || p.ends_with(".png")),
+            "{first:?}"
+        );
+        // again: every page answers 304, and the crawl goes on through the links kept from the last run
+        asked.lock().unwrap().clear();
+        let got = keys(fetch(&cfg(10), &cache, None).unwrap());
+        assert_eq!(got.len(), 4);
+        assert!(got.iter().all(|(_, new)| !*new));
+        assert!(asked_paths(&asked).iter().any(|p| p == "/docs/c.html"));
+        // max_pages 2: the crawl is cut, and the pages it did not reach are not deleted though on_gone = delete
+        let got = keys(fetch(&cfg(2), &cache, None).unwrap());
+        assert_eq!(got.len(), 4, "{got:?}");
+        std::fs::remove_dir_all(&cache).unwrap();
     }
 
     #[test]

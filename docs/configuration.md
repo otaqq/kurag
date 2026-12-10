@@ -127,7 +127,8 @@ in the environment (`token_env`), never as values in the sources file.
   shelf: a `shelf` source with `map = {<shelf> = [folders]}`, `include`, and `prefer = ["epub", "pdf"]` when both are
   read.
 - **URL, downloaded** and **URL, reference only**: paste a URL; kurag-sync looks at it (api.md "Asks") and offers its
-  feeds, sitemaps, the links of the page to the same site, or the page alone. One shelf, `on_gone`, `max_pages`; for a
+  feeds, sitemaps, the links of the page to the same site, following the site's links from the page (`crawl`), or the
+  page alone. One shelf, `on_gone`, `max_pages`; for a
   download, the folder the pages are kept in (`dir`, under a root; default the cache). A `web` source with `fetch`
   `download` or `reference`.
 
@@ -286,6 +287,11 @@ feed = "https://blog.example/feed.xml"         # RSS or Atom: the items' pages (
 newest = 50                                    # each feed's newest items only (some feeds list their whole past)
 sitemap = "https://docs.example/sitemap.xml"   # its pages (one level of sitemap index)
 max_pages = 200                                # at most this many pages per run (default 200)
+[source.crawl]                                 # and/or follow the site's links (below)
+start = "https://docs.example/guide/"          # one URL or a list
+depth = 2                                      # links away from a start page (default 2; 0: the start pages only)
+include = ["https://docs.example/guide/"]      # URL prefixes, or patterns with * (default: under each start page's folder)
+exclude = ["*/old/*"]                          # left out even when included
 [source.papers]                                # and/or papers people picked (below)
 from = "hf-daily"                              # Hugging Face Daily Papers
 after_days = 3                                 # days at least this old (their upvotes have settled)
@@ -314,6 +320,16 @@ matter. Decisions are kept in `cache/web/<name>/judged.json`, so a paper is judg
 rest for the next run. On a 4 GB GPU with gemma3:12b mostly on the CPU a judgement took about a minute. Measured on 30 days (936 papers, 2026-12): 39 papers a
 day (median), upvotes median 11, 9.7 papers a day with 20 or more, 2.8 with 50 or more; an HTML paper is about
 100,000 characters and 20 headings.
+
+`[source.crawl]` follows links: the start pages are fetched, and the links of each page (`<a href>`, without the
+fragment) are followed breadth-first up to `depth` links away, on the start pages' hosts only, when they match an
+`include` pattern and no `exclude` one (a pattern is a URL prefix, or with `*` a pattern of the whole URL; the default
+`include` is each start page's folder, so `https://site/docs/` stays under `/docs/`). Pictures, styles, scripts,
+archives and media are not followed. The crawl's pages count toward `max_pages`; links past it are counted in the log
+and not taken this run. A page's links are kept in the state, so a page that is unchanged (304, no body) is still
+followed. robots.txt, `interval`, change detection, `fetch` and `on_gone` are as for any page; a run whose crawl was
+cut (by `max_pages`, or a page that could not be read) does not count the pages it did not reach as no longer named.
+Pages that need JavaScript to show their text are not rendered (kurag #21).
 
 A web source fetches its pages into `<data>/cache/web/<name>/pages/<host>/<path>.md` (or `<dir>/<host>/<path>.md`; a page missing there is fetched whole, not asked if it changed) (a folder's URL becomes
 `index.md`, a query a short hash) and is then read like a dir source: change detection, namespaces, walls, chunks
