@@ -104,7 +104,13 @@ impl Namespace {
         let db = Connection::open(path.join(DB))?;
         db.query_row("pragma journal_mode=wal", [], |_| Ok(()))?;
         db.execute_batch("pragma synchronous=normal")?;
-        db.execute_batch(&format!("{SCHEMA}{}{}{}", fts::SCHEMA, kg::SCHEMA, sections::SCHEMA))?;
+        db.execute_batch(&format!(
+            "{SCHEMA}{}{}{}{}",
+            fts::SCHEMA,
+            kg::SCHEMA,
+            sections::SCHEMA,
+            crate::usage::SCHEMA
+        ))?;
         let mut inner = Inner {
             db,
             vecs: None,

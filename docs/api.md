@@ -105,6 +105,7 @@ empty prefix deletes nothing (use a real prefix to delete everything of a source
 | `graph` | 0 | 0..100 | add up to this many chunks linked to the hits by similarity edges |
 | `min_weight` | 0.75 | | only follow edges at least this similar |
 | `kg` | 0 | 0..3 (hybrid only) | walk this many steps of the knowledge graph from the entities named in the query |
+| `count` | true | | count the files returned as used (`GET /unused`); send `false` for evaluations and measurements |
 
 Answer: a list of hits, best first.
 
@@ -122,6 +123,27 @@ Answer: a list of hits, best first.
 - `via`: a chunk added by graph expansion, and the hit it is linked to.
 - Hits of several namespaces are merged by score; all namespaces use the same embedding model, so cosines compare.
 - A query that finds nothing returns `[]`; asking for namespaces that do not exist is not an error.
+
+## GET /unused
+
+Which files searches do not use, as candidates to drop when shelves grow. Every `/search` (unless `count: false`)
+counts, per namespace and file (`<source>:<path>`, a chunk id up to its first `#`), how often the file's chunks
+were returned and when last; the counts gather in memory and are written to the namespace's `hits` table once a
+minute and when the server stops (a crash loses at most that minute). Counting begins with the first search
+written (`since`); only `/search` counts, not the browser view.
+
+`GET /unused?namespace=notes&source=docs&days=90&limit=100`: all optional. `days` lists the files not returned for
+that many days; without it, the files never returned since counting began. `limit` caps the files listed per
+namespace and source (all are counted). Answer:
+
+```json
+{"cutoff": 1796887900.0,
+ "namespaces": [{"namespace": "notes", "source": "docs", "since": 1796880000.0, "files": 9, "unused": 7,
+   "list": [{"file": "docs:a.md", "hits": 0, "last": null}, {"file": "docs:b.md", "hits": 3, "last": 1796000000.0}]}]}
+```
+
+Never returned files come first, then the longest unreturned. `cutoff` is null without `days`. The sources page of
+the browser view shows the same list for one source (`/ui/unused`).
 
 ## POST /kg/upsert
 
@@ -340,5 +362,5 @@ sections, sections linked to one and the text of a section, or the knowledge gra
 web page carries its `url` (its chunks' source), which the page's lists link to. The
 sources page uses `/ui/sources`, `/ui/sources/<name>`, `/ui/sources/<name>/files`, `/ui/roots` and `/ui/asks`, which
 are `GET /sources`, `PUT` and `DELETE /sources/<name>`, `GET /sources/<name>/files`, the roots above and the asks
-behind the page's login. The home page (the dashboard) and the jobs page use `/ui/jobs` and `/ui/freshness` (`GET /jobs`, `GET
+behind the page's login. The sources page also lists the files searches have not returned (`/ui/unused`, `GET /unused`). The home page (the dashboard) and the jobs page use `/ui/jobs` and `/ui/freshness` (`GET /jobs`, `GET
 /freshness`).

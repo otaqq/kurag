@@ -56,7 +56,7 @@ async fn ask(http: &reqwest::Client, s: &Server, ns: &str, q: &str) -> Result<Ve
     let r = http
         .post(format!("{}/search", s.url.trim_end_matches('/')))
         .header("X-API-Key", &s.key)
-        .json(&json!({"query": q, "namespaces": [ns], "mode": "vector", "limit": K}))
+        .json(&json!({"query": q, "namespaces": [ns], "mode": "vector", "limit": K, "count": false}))
         .send()
         .await
         .map_err(|e| format!("{}: {e}", s.name))?;

@@ -34,6 +34,12 @@ const MSG = {
     g_links: (n) => `${n} links`, g_chunks: (n) => `${n} chunks`,
     g_start: (ns) => `Pick a section on the left, or search ${ns}, to see the sections around it.`,
     g_empty: "No namespace yet.",
+    unusedTitle: "Not used by searches",
+    unusedHelp: "Files of this source that searches (/search) have not returned: candidates to drop. Evaluations sent with count: false are not counted.",
+    unusedEver: "never since counting began", unusedDays: (n) => `not for ${n} days`, unusedLoad: "List",
+    unusedSince: (d) => `Counting since ${d}.`, unusedNotYet: "No search has been counted yet.",
+    unusedSummary: (ns, m, n) => `${ns}: ${m} of ${n} files`, unusedHits: "Returned", unusedLast: "Last returned",
+    unusedNever: "never", unusedNone: "Every file was returned.",
     g_kSections: "Similar sections", g_kKg: "Knowledge graph",
     g_kSectionsHelp: "Sections linked because their text is similar",
     g_kKgHelp: "Entities (people, things, ideas) and the relations an LLM found between them in the text",
@@ -151,6 +157,12 @@ const MSG = {
     g_links: (n) => `つながり ${n}`, g_chunks: (n) => `チャンク ${n}`,
     g_start: (ns) => `左の節を選ぶか、${ns} を検索すると、まわりの節を描きます。`,
     g_empty: "棚はまだありません。",
+    unusedTitle: "検索で使われていない資料",
+    unusedHelp: "この情報源のファイルのうち、検索（/search）で返っていないもの。捨てる候補です。count: false を付けた評価の検索は数えません。",
+    unusedEver: "数え始めてから一度も", unusedDays: (n) => `${n} 日のあいだ`, unusedLoad: "一覧を出す",
+    unusedSince: (d) => `${d} から数えています。`, unusedNotYet: "まだ検索を 1 回も数えていません。",
+    unusedSummary: (ns, m, n) => `${ns}: ${n} 件のうち ${m} 件`, unusedHits: "返った回数", unusedLast: "最後に返った日時",
+    unusedNever: "一度もない", unusedNone: "どのファイルも返っています。",
     g_kSections: "似た節", g_kKg: "知識グラフ",
     g_kSectionsHelp: "文が似ているのでつながった節",
     g_kKgHelp: "文の中から LLM が見つけた実体（entity: 人・物・考え）と、その関係",
@@ -941,7 +953,37 @@ function Source({ src, name, onSrc }) {
     ${s.values.type !== "git" ? html`<h2>${t("pickFolder")}</h2>
       <p><button onClick=${() => setPick(!pick)}>${pick ? t("hideFolders") : t("pickFolder")}</button></p>
       ${pick ? html`<${FolderPicker} s=${s} save=${save} src=${src} />` : null}` : null}
-    <${Files} name=${name} report=${s.report} counts=${s.files} s=${s} save=${save} />`;
+    <${Files} name=${name} report=${s.report} counts=${s.files} s=${s} save=${save} />
+    <${Unused} name=${name} />`;
+}
+
+// The files of this source searches have not returned (GET /unused): candidates to drop as shelves grow
+function Unused({ name }) {
+  const [days, setDays] = useState("0"), [d, setD] = useState(null), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
+  const load = () => {
+    setBusy(true);
+    get("ui/unused?" + new URLSearchParams({ source: name, days, limit: 200 }))
+      .then(r => { setD(r); setErr(null); }, e => setErr(e.message)).finally(() => setBusy(false));
+  };
+  const rows = d ? d.namespaces.flatMap(n => n.list.map(f => ({ ...f, namespace: n.namespace }))) : [];
+  const since = d ? Math.min(...d.namespaces.map(n => n.since).filter(Boolean)) : null;
+  return html`<h2>${t("unusedTitle")}</h2>
+    <p class="help">${t("unusedHelp")}</p>
+    <form class="row-form" onSubmit=${e => { e.preventDefault(); load(); }}>
+      <select value=${days} onChange=${e => setDays(e.target.value)}>
+        ${["0", "30", "90", "180", "365"].map(x => html`<option value=${x}>${x === "0" ? t("unusedEver") : t("unusedDays", x)}</option>`)}
+      </select>
+      <button disabled=${busy}>${busy ? "…" : t("unusedLoad")}</button>
+    </form>
+    ${err ? html`<p class="warn">${err}</p>` : null}
+    ${d ? html`
+      <p class="help">${Number.isFinite(since) ? t("unusedSince", when(since)) : t("unusedNotYet")}</p>
+      <ul class="help">${d.namespaces.map(n => html`<li>${t("unusedSummary", n.namespace, fmt(n.unused), fmt(n.files))}</li>`)}</ul>
+      ${rows.length ? html`<div class="scroll"><table>
+        <thead><tr><th>${t("colPath")}</th><th>${t("colShelf")}</th><th class="num">${t("unusedHits")}</th><th>${t("unusedLast")}</th></tr></thead>
+        <tbody>${rows.map(f => html`<tr><td class="wrap"><code>${f.file.replace(/^[^:]*:/, "")}</code></td><td>${f.namespace}</td>
+          <td class="num">${f.hits}</td><td>${f.last ? when(f.last) : t("unusedNever")}</td></tr>`)}</tbody>
+      </table></div>` : html`<p class="empty">${t("unusedNone")}</p>`}` : null}`;
 }
 
 function Footer({ ns, jobs, walls, src }) {

@@ -18,6 +18,7 @@ mod sources;
 mod store;
 #[cfg(feature = "ui")]
 mod ui;
+mod usage;
 mod vectors;
 
 use std::sync::Arc;
@@ -120,8 +121,22 @@ async fn main() {
             eprintln!("kurag: {}: {e}", cfg.data_dir.join(sources::DB).display());
             std::process::exit(2);
         }),
+        usage: usage::Usage::default(),
         cfg,
     });
+    // the files searches returned, written once a minute (usage.rs)
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+            every.tick().await;
+            loop {
+                every.tick().await;
+                let app = app.clone();
+                let _ = tokio::task::spawn_blocking(move || app.usage.flush(&app.store)).await;
+            }
+        });
+    }
     let listener = tokio::net::TcpListener::bind(&app.cfg.listen)
         .await
         .unwrap_or_else(|e| {
@@ -134,7 +149,7 @@ async fn main() {
         app.cfg.listen,
         app.cfg.data_dir.display()
     );
-    axum::serve(listener, http::router(app))
+    axum::serve(listener, http::router(app.clone()))
         .with_graceful_shutdown(async {
             // SIGINT, or SIGTERM as sent by Kubernetes and systemd
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
@@ -145,6 +160,8 @@ async fn main() {
         })
         .await
         .expect("serve");
+    let app2 = app.clone();
+    let _ = tokio::task::spawn_blocking(move || app2.usage.flush(&app2.store)).await;
 }
 
 /// `kurag health`: GET /health from the server on this machine (the port of LISTEN), for container health checks

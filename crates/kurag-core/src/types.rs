@@ -67,6 +67,13 @@ pub struct Search {
     /// chunks that mention the entities reached as a third list (0: off)
     #[serde(default)]
     pub kg: usize,
+    /// count the files returned as used (`/unused`); false for evaluations and measurements
+    #[serde(default = "yes")]
+    pub count: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn five() -> usize {

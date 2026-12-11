@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -24,6 +24,7 @@ pub struct App {
     pub sources: crate::sources::Sources,
     pub jobs: crate::jobs::Jobs,
     pub schedule: crate::schedule::Schedule,
+    pub usage: crate::usage::Usage,
 }
 
 type S = State<Arc<App>>;
@@ -101,6 +102,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/kg/delete", post(kg_delete))
         .route("/kg/search", post(kg_search))
         .route("/rebuild", post(rebuild))
+        .route("/unused", get(unused))
         .route("/sources", get(sources_view).put(sources_base))
         .route("/sources/{name}", put(source_override).delete(source_reset))
         .route("/sources/{name}/files", get(source_files).put(source_files_report))
@@ -582,7 +584,78 @@ async fn search_route(State(app): S, Json(req): Json<Search>) -> Answer<Vec<Hit>
             .map_err(|e| ApiError::Status(StatusCode::BAD_GATEWAY, e))?;
         v.pop()
     };
-    blocking(move || Ok(Json(search::run(&found, &req, q.as_deref())?))).await
+    blocking(move || {
+        let hits = search::run(&found, &req, q.as_deref())?;
+        if req.count {
+            app.usage
+                .count(hits.iter().map(|h| (h.namespace.as_str(), h.id.as_str())), now());
+        }
+        Ok(Json(hits))
+    })
+    .await
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+#[derive(serde::Deserialize)]
+pub struct UnusedQuery {
+    /// only this namespace (else all)
+    #[serde(default)]
+    namespace: Option<String>,
+    /// only this source's files
+    #[serde(default)]
+    source: Option<String>,
+    /// not returned for this many days (0: since counting began)
+    #[serde(default)]
+    days: f64,
+    /// at most this many files listed per namespace and source (all are counted)
+    #[serde(default = "hundred")]
+    limit: usize,
+}
+
+/// The files searches have not returned for `days` days, or since counting began (usage.rs): per namespace and
+/// source, how many files it has, how many were not returned and those files, never returned first.
+pub async fn unused(State(app): S, Query(p): Query<UnusedQuery>) -> Answer<Value> {
+    blocking(move || {
+        app.usage.flush(&app.store);
+        let names = match &p.namespace {
+            Some(n) => vec![n.clone()],
+            None => app.store.names(),
+        };
+        // no days: never returned since counting began (no last time is before minus infinity)
+        let cutoff = if p.days > 0.0 {
+            now() - p.days * 86400.0
+        } else {
+            f64::NEG_INFINITY
+        };
+        let mut out = Vec::new();
+        for name in names {
+            let Some(ns) = app.store.get(&name, false)? else {
+                continue;
+            };
+            let inner = ns.lock();
+            let since = crate::usage::since(&inner.db)?;
+            for (source, files, unused) in crate::usage::unused(&inner.db, cutoff, p.source.as_deref())? {
+                let listed: Vec<Value> = unused
+                    .iter()
+                    .take(p.limit)
+                    .map(|(f, n, last)| json!({"file": f, "hits": n, "last": last}))
+                    .collect();
+                out.push(
+                    json!({"namespace": name, "source": source, "since": since, "files": files,
+                    "unused": unused.len(), "list": listed}),
+                );
+            }
+        }
+        Ok(Json(
+            json!({"cutoff": if cutoff.is_finite() { json!(cutoff) } else { json!(null) }, "namespaces": out}),
+        ))
+    })
+    .await
 }
 
 async fn kg_upsert(State(app): S, Json(req): Json<KgUpsert>) -> Answer<Value> {
