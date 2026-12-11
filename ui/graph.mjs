@@ -113,8 +113,11 @@ export function mount(el, { namespace: wanted, t, choose: told, visible = () => 
 
   // The sections around one section: a whole namespace can have thousands, too many to lay out in a browser or to read
   function draw() {
+    // size by the links drawn: a book's sections are mostly one page of one chunk, so the chunks said nothing
+    const deg = {};
+    for (const e of data.edges) for (const x of [e.source, e.target]) deg[x] = (deg[x] || 0) + 1;
     const elements = [
-      ...data.nodes.map((n) => ({ data: { ...n, color: color(n.file), size: 14 + 6 * Math.sqrt(n.chunks), tip: place(n) },
+      ...data.nodes.map((n) => ({ data: { ...n, color: color(n.file), size: 8 + 4 * Math.log2(1 + (deg[n.id] || 0)), tip: place(n) },
         classes: n.id === center ? "center" : "" })),
       ...data.edges.map((e) => ({ data: { id: `${e.source}|${e.target}`, ...e } })),
     ];
@@ -245,7 +248,7 @@ export function mount(el, { namespace: wanted, t, choose: told, visible = () => 
   // ---- The knowledge graph: entities as dots (colour by type, size by number of relations), relations as arrows
   function drawKg() {
     const elements = [
-      ...data.nodes.map((n) => ({ data: { ...n, label: n.name, color: color(n.type || "-"), size: 12 + 5 * Math.log2(1 + n.links),
+      ...data.nodes.map((n) => ({ data: { ...n, label: n.name, color: color(n.type || "-"), size: 8 + 4 * Math.log2(1 + n.links),
         tip: [n.name, n.type, t("g_links", n.links), n.description].filter(Boolean).join("\n") }, classes: n.start ? "center" : "" })),
       ...data.edges.map((e) => ({ data: { ...e, tip: [`${e.source} → ${e.target}`, e.types.join(", ")].join("\n") } })),
     ];

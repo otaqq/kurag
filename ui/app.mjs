@@ -47,7 +47,7 @@ const MSG = {
     g_kgNoneHere: "No entity was found in this section yet.",
     g_entityHits: (n, q) => `${n} entities for “${q}”`, g_entityHubs: "Entities with the most relations",
     g_foundIn: (n) => `Found in ${n} section(s)`, g_weight: (w) => `weight ${w}`,
-    g_legendSections: ["● a section (colour: its file; size: its chunks)", "— similar text (thicker: more similar)", "double-click: draw around it"],
+    g_legendSections: ["● a section (colour: its file; size: its lines in the drawing)", "— similar text (thicker: more similar)", "double-click: draw around it"],
     g_legendKg: ["● an entity (colour: its type; size: its relations)", "→ a relation found in the text (its name on the line)", "bold: where it starts · double-click: draw around it"],
     // scope and sources
     scope: "Scope", scopeOpen: "outside walls", hiddenN: (n) => `${n} behind another wall hidden (pick its scope in the header)`,
@@ -164,7 +164,7 @@ const MSG = {
     g_kgNoneHere: "この節からは、まだ実体が抽出されていません。",
     g_entityHits: (n, q) => `「${q}」の実体 ${n} 件`, g_entityHubs: "関係の多い実体",
     g_foundIn: (n) => `出どころの節 ${n} 件`, g_weight: (w) => `重み ${w}`,
-    g_legendSections: ["● 節（色: ファイル、大きさ: チャンクの数）", "— 文が似ている（太いほど似ている）", "ダブルクリック: そのまわりを描く"],
+    g_legendSections: ["● 節（色: ファイル、大きさ: 図の中の線の数）", "— 文が似ている（太いほど似ている）", "ダブルクリック: そのまわりを描く"],
     g_legendKg: ["● 実体（色: 種類、大きさ: 関係の数）", "→ 文の中で見つかった関係（線の上に関係の名前）", "太枠: 起点・ダブルクリック: そのまわりを描く"],
     scope: "scope", scopeOpen: "壁の外", hiddenN: (n) => `ほかの壁の向こうの ${n} 件を隠しています（ヘッダーでその scope を選ぶと出ます）`,
     srcHelp: "ここで変えた値はサーバーに残り、kurag-sync が次に動くときから、情報源のファイル（TOML）の上に重ねて使います。ファイルが初期値で、「TOML に戻す」で変更を取り消せます。",

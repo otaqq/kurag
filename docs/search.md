@@ -277,7 +277,9 @@ The graph view (`/ui`) draws **sections** (the chunks of one heading or page, `<
 rather than chunks: two sections are linked by the closest pair of their chunks. A whole namespace can hold tens of
 thousands of sections, too many to lay out in a browser, so the view draws one section and those linked to it
 (`/ui/around`: up to `depth` steps, 60 more sections, the strongest links first). To start without a search it
-lists the **hubs**, the sections linked to the most other sections.
+lists the **hubs**, the sections linked to the most other sections. A dot's size is the log of its lines in the
+drawing, so the sections the neighbourhood hangs on stand out (the chunks of a section said nothing in books, where
+a section is a page of one chunk).
 
 A section's name is a heading or, for books, a page number (`p.103`), which says nothing about what is on it, so
 each node is labelled with up to three **keywords**:
