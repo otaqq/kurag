@@ -35,10 +35,10 @@ services:
       UI_PASSWORD: ${KURAG_UI_PASSWORD:-}
       # push webhooks (POST /hooks/forgejo) are signed with it; empty: no hooks
       HOOK_SECRET: ${KURAG_HOOK_SECRET:-}
-      # the tasukeai kurag-sync takes machines from: the home page shows its machines; empty: none shown
+      # the tasukeai whose machines the home page shows; empty: the one the sources file's leases name
       TASUKEAI_URL: ${TASUKEAI_URL:-}
       TASUKEAI_API_KEY: ${TASUKEAI_API_KEY:-}
-      TASUKEAI_JOBS: ${TASUKEAI_JOBS:-extract,ocr}
+      TASUKEAI_JOBS: ${TASUKEAI_JOBS:-}
     volumes:
       - kurag-data:/data
     restart: unless-stopped

@@ -37,12 +37,14 @@ pub struct Config {
     pub ui_password: Option<String>,
     /// `HOOK_SECRET`: the secret push webhooks are signed with (`POST /hooks/forgejo`); without it there is no hook
     pub hook_secret: Option<String>,
-    /// `TASUKEAI_URL`: the tasukeai kurag's work takes machines from; the home page shows its machines (machines.rs)
+    /// `TASUKEAI_URL`: the tasukeai kurag's work takes machines from, for the home page (machines.rs); without it,
+    /// the one the sources file's leases name
     pub tasukeai_url: Option<String>,
     /// `TASUKEAI_API_KEY`, when tasukeai asks for one
     pub tasukeai_key: Option<String>,
-    /// `TASUKEAI_JOBS`, default `extract,ocr`: the tasukeai jobs kurag's leases are for
-    pub tasukeai_jobs: Vec<String>,
+    /// `TASUKEAI_JOBS`: the tasukeai jobs kurag's leases are for; without it, those of the sources file's leases
+    /// (else `extract,ocr`)
+    pub tasukeai_jobs: Option<Vec<String>>,
 }
 
 pub(crate) fn var(name: &str) -> Option<String> {
@@ -80,12 +82,12 @@ impl Config {
             hook_secret: var("HOOK_SECRET").filter(|s| !s.is_empty()),
             tasukeai_url: var("TASUKEAI_URL"),
             tasukeai_key: var("TASUKEAI_API_KEY"),
-            tasukeai_jobs: var("TASUKEAI_JOBS")
-                .unwrap_or_else(|| "extract,ocr".into())
-                .split(',')
-                .map(|j| j.trim().to_string())
-                .filter(|j| !j.is_empty())
-                .collect(),
+            tasukeai_jobs: var("TASUKEAI_JOBS").map(|v| {
+                v.split(',')
+                    .map(|j| j.trim().to_string())
+                    .filter(|j| !j.is_empty())
+                    .collect()
+            }),
         })
     }
 }

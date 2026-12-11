@@ -220,7 +220,9 @@ the server (`DATA_DIR/server.db`) and laid over the file by kurag-sync (configur
 
 `PUT /sources` (kurag-sync, on every `run`, `status` and `shelves`): `{"sources": [{"name": "docs", "type": "dir",
 ...}], "walls": ["private"]}`, the sources of the file (with `<name>.local.toml`) as JSON. Every source needs a
-`name` of letters, digits, `_ . -`. The server keeps the last one sent (the base) and answers as `GET /sources`.
+`name` of letters, digits, `_ . -`. It also carries `"tasukeai": [{"url", "job"}]`, the file's leases (no keys),
+from which the home page knows which tasukeai to show (configuration.md, "Machines on the home page"). The server
+keeps the last one sent (the base) and answers as `GET /sources`.
 
 `GET /sources`:
 

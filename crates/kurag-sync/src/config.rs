@@ -57,8 +57,34 @@ pub fn load(path: &Path) -> Result<Table, String> {
     Ok(cfg)
 }
 
-/// What the server keeps of the sources file (`PUT /sources`): the sources, the walls, the roots and the places
-/// (what kurag-sync can see, for roots added on the screen), as JSON.
+/// The tasukeai leases of the file, `{"url", "job"}` each once: `[extract.lease]` (job extract; the paper judge
+/// takes the same) and each source's `[source.ocr.model.lease]` (job ocr). The server shows that tasukeai's machines
+/// on its home page, so its URL is written only here. No keys.
+pub fn leases(cfg: &Table) -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut add = |l: Option<&Value>, default: &str| {
+        let Some(l) = l.and_then(Value::as_table) else { return };
+        let Some(url) = l.get("url").and_then(Value::as_str) else {
+            return;
+        };
+        let job = l.get("job").and_then(Value::as_str).unwrap_or(default);
+        let v = serde_json::json!({"url": url.trim_end_matches('/'), "job": job});
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    };
+    add(cfg.get("extract").and_then(|x| x.get("lease")), "extract");
+    for s in cfg.get("source").and_then(Value::as_array).into_iter().flatten() {
+        add(
+            s.get("ocr").and_then(|o| o.get("model")).and_then(|m| m.get("lease")),
+            "ocr",
+        );
+    }
+    out
+}
+
+/// What the server keeps of the sources file (`PUT /sources`): the sources, the walls, the roots, the places
+/// (what kurag-sync can see, for roots added on the screen) and the tasukeai leases, as JSON.
 pub fn sources_json(cfg: &Table) -> serde_json::Value {
     let list = cfg.get("source").cloned().unwrap_or(Value::Array(Vec::new()));
     let walls = cfg.get("walls").cloned().unwrap_or(Value::Array(Vec::new()));
@@ -71,6 +97,7 @@ pub fn sources_json(cfg: &Table) -> serde_json::Value {
         "walls": serde_json::to_value(walls).unwrap_or_default(),
         "roots": roots,
         "places": crate::roots::places(cfg),
+        "tasukeai": leases(cfg),
     })
 }
 
@@ -170,6 +197,35 @@ pub fn load_env(path: &Path) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_leases_are_sent_once_each_without_keys() {
+        let cfg: Table = toml::from_str(
+            r#"
+[extract.lease]
+url = "https://t.example/"
+key_env = "T_KEY"
+[[source]]
+name = "a"
+[source.ocr.model.lease]
+url = "https://t.example"
+[[source]]
+name = "b"
+[source.ocr.model.lease]
+url = "https://t.example"
+job = "ocr"
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            leases(&cfg),
+            [
+                serde_json::json!({"url": "https://t.example", "job": "extract"}),
+                serde_json::json!({"url": "https://t.example", "job": "ocr"})
+            ]
+        );
+        assert_eq!(sources_json(&cfg)["tasukeai"].as_array().unwrap().len(), 2);
+    }
 
     #[test]
     fn local_file_and_env() {

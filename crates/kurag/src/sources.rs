@@ -69,6 +69,19 @@ impl Sources {
         Ok(Sources { db: Mutex::new(db) })
     }
 
+    /// The tasukeai leases of the sources file as kurag-sync sent them: (url, job), in the file's order.
+    pub fn tasukeai(&self) -> Result<Vec<(String, String)>, String> {
+        let db = self.db.lock().unwrap();
+        let (b, _) = base(&db).map_err(|e| format!("database: {e}"))?;
+        Ok(b.as_ref()
+            .and_then(|b| b.get("tasukeai"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|l| Some((l.get("url")?.as_str()?.to_string(), l.get("job")?.as_str()?.to_string())))
+            .collect())
+    }
+
     /// Keeps what kurag-sync sent: `{"sources": [{"name": .., ...}], "walls": [..], "roots": [{"path", "wall"}],
     /// "places": [..]}`.
     pub fn set_base(&self, body: &Value) -> Result<(), String> {
@@ -84,14 +97,15 @@ impl Sources {
                 ));
             }
         }
-        for k in ["walls", "roots", "places"] {
+        for k in ["walls", "roots", "places", "tasukeai"] {
             if body.get(k).is_some_and(|w| !w.is_array()) {
                 return Err(format!("{k} must be a list"));
             }
         }
         let base = json!({"sources": list, "walls": body.get("walls").cloned().unwrap_or(json!([])),
             "roots": body.get("roots").cloned().unwrap_or(json!([])),
-            "places": body.get("places").cloned().unwrap_or(json!([]))});
+            "places": body.get("places").cloned().unwrap_or(json!([])),
+            "tasukeai": body.get("tasukeai").cloned().unwrap_or(json!([]))});
         self.db
             .lock()
             .unwrap()

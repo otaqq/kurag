@@ -547,12 +547,20 @@ async fn kg_around(
 /// The machines kurag's work can go to and what each is doing (machines.rs); `{"machines": null}` without
 /// `TASUKEAI_URL`, `{"error"}` when tasukeai does not answer.
 async fn machines(State(app): S) -> Result<Json<Value>, ApiError> {
-    let Some(t) = &app.tasukeai else {
-        return Ok(Json(json!({"machines": null})));
-    };
-    let running = {
+    let (running, reported) = {
         let app = app.clone();
-        blocking(move || Ok(app.jobs.list(0)?)).await?
+        blocking(move || {
+            Ok((
+                app.jobs.list(0)?,
+                app.sources
+                    .tasukeai()
+                    .map_err(|e| ApiError::Status(StatusCode::INTERNAL_SERVER_ERROR, e))?,
+            ))
+        })
+        .await?
+    };
+    let Some(t) = crate::machines::Tasukeai::from(&app.cfg, &reported) else {
+        return Ok(Json(json!({"machines": null})));
     };
     let running = running["running"].as_array().cloned().unwrap_or_default();
     Ok(Json(match t.view(&running).await {
@@ -563,8 +571,17 @@ async fn machines(State(app): S) -> Result<Json<Value>, ApiError> {
 
 /// Give back one of kurag's leases from the home page.
 async fn release(State(app): S, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    let Some(t) = &app.tasukeai else {
-        return Err(ApiError::Status(StatusCode::NOT_FOUND, "no TASUKEAI_URL".into()));
+    let reported = {
+        let app = app.clone();
+        blocking(move || {
+            app.sources
+                .tasukeai()
+                .map_err(|e| ApiError::Status(StatusCode::INTERNAL_SERVER_ERROR, e))
+        })
+        .await?
+    };
+    let Some(t) = crate::machines::Tasukeai::from(&app.cfg, &reported) else {
+        return Err(ApiError::Status(StatusCode::NOT_FOUND, "no tasukeai".into()));
     };
     t.release(&id)
         .await

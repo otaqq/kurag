@@ -25,7 +25,6 @@ pub struct App {
     pub jobs: crate::jobs::Jobs,
     pub schedule: crate::schedule::Schedule,
     pub usage: crate::usage::Usage,
-    pub tasukeai: Option<crate::machines::Tasukeai>,
 }
 
 type S = State<Arc<App>>;

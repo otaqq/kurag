@@ -1,8 +1,12 @@
-//! The machines kurag's work can go to, as tasukeai sees them (`TASUKEAI_URL`, its jobs `TASUKEAI_JOBS`): for the
+//! The machines kurag's work can go to, as tasukeai sees them: for the
 //! home page, what each machine is doing (a lease of kurag's, of another job, a hold) and why kurag's jobs cannot
 //! use it now, with kurag's running jobs matched to the machines by the endpoints they report. Choosing machines
 //! stays in tasukeai (its rules, priorities and holds); kurag shows them and can give its own lease back, after
 //! which kurag-sync drops that machine at its next renew and goes on with the others.
+//!
+//! Which tasukeai and which jobs: the lease tables of the sources file, as kurag-sync sends them with its sources
+//! (`[extract.lease]`, each source's `[source.ocr.model.lease]`), so the URL is written once (#39);
+//! `TASUKEAI_URL` / `TASUKEAI_JOBS` override them.
 
 use std::collections::HashMap;
 
@@ -31,12 +35,32 @@ pub struct Tasukeai {
 }
 
 impl Tasukeai {
-    pub fn from(cfg: &Config) -> Option<Tasukeai> {
-        let url = cfg.tasukeai_url.clone()?;
+    /// From the environment, else from the leases kurag-sync reported (url, job); none without either.
+    pub fn from(cfg: &Config, reported: &[(String, String)]) -> Option<Tasukeai> {
+        let url = cfg
+            .tasukeai_url
+            .clone()
+            .or_else(|| reported.first().map(|r| r.0.clone()))?;
+        let url = url.trim_end_matches('/').to_string();
+        let jobs = match &cfg.tasukeai_jobs {
+            Some(j) => j.clone(),
+            None => {
+                let mut j: Vec<String> = Vec::new();
+                for (u, job) in reported {
+                    if u.trim_end_matches('/') == url && !j.contains(job) {
+                        j.push(job.clone());
+                    }
+                }
+                if j.is_empty() {
+                    j = vec!["extract".into(), "ocr".into()];
+                }
+                j
+            }
+        };
         Some(Tasukeai {
-            url: url.trim_end_matches('/').to_string(),
+            url,
             key: cfg.tasukeai_key.clone(),
-            jobs: cfg.tasukeai_jobs.clone(),
+            jobs,
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
