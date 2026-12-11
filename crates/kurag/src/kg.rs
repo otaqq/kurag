@@ -336,6 +336,56 @@ pub fn around(db: &Connection, eids: &[i64], depth: usize, limit: usize, step: S
     Ok(Around { entities, relations })
 }
 
+/// How many relations touch the entity, counting each (source, target, type) once however many chunks it came from.
+pub fn links(db: &Connection, eid: i64) -> rusqlite::Result<i64> {
+    db.prepare_cached(
+        "select count(*) from (select 1 from relations where source = ?1 or target = ?1 group by source, target, type)",
+    )?
+    .query_row([eid], |r| r.get(0))
+}
+
+/// The entities with the most relations (as `links` counts them), the most first: places to start without a search.
+pub fn hubs(db: &Connection, limit: usize) -> rusqlite::Result<Vec<i64>> {
+    db.prepare(
+        "select eid from (select source eid from relations group by source, target, type
+           union all select target from relations group by source, target, type)
+         group by eid order by count(*) desc, eid limit ?1",
+    )?
+    .query_map([limit as i64], |r| r.get(0))?
+    .collect()
+}
+
+/// The id of the entity named exactly so.
+pub fn named(db: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
+    db.query_row("select eid from entities where name = ?1", [name], |r| r.get(0))
+        .optional()
+}
+
+/// (name, type, description, links) of these entities, in their order.
+pub fn rows(db: &Connection, eids: &[i64]) -> rusqlite::Result<Vec<(String, String, String, i64)>> {
+    let mut out = Vec::new();
+    for &eid in eids {
+        let row = db
+            .query_row(
+                "select name, type, description from entities where eid = ?1",
+                [eid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some((name, kind, description)) = row {
+            out.push((name, kind, description, links(db, eid)?));
+        }
+    }
+    Ok(out)
+}
+
+/// The entities mentioned in the chunks of a section (chunk ids `<section>#<n>`), the most mentioned first.
+pub fn mentioned_in(db: &Connection, section: &str) -> rusqlite::Result<Vec<i64>> {
+    db.prepare("select eid from mentions where chunk >= ?1 and chunk < ?2 group by eid order by count(*) desc, eid")?
+        .query_map((format!("{section}#"), format!("{section}$")), |r| r.get(0))?
+        .collect()
+}
+
 /// `GraphStore::chunks_mentioning` over the namespace's own tables: (chunk row id, how many of the entities).
 pub fn chunks_mentioning(db: &Connection, eids: &[i64]) -> rusqlite::Result<Vec<(i64, usize)>> {
     if eids.is_empty() {
@@ -380,5 +430,31 @@ mod tests {
             ["text 3", "text 4", "text 5"]
         );
         assert!(page(&db, 5, 10).unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn links_hubs_and_what_a_section_mentions() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        db.execute_batch(
+            "insert into entities(eid, name) values (1, 'Pod'), (2, 'Node'), (3, 'kubelet');
+             insert into relations(source, target, type, chunk) values
+               (1, 2, 'runs on', 'b:k8s.md#Pod#0'), (1, 2, 'runs on', 'b:k8s.md#Pod#1'), (3, 1, 'starts', 'b:k8s.md#Pod#1');
+             insert into mentions(eid, chunk) values (2, 'b:k8s.md#Pod#0'), (1, 'b:k8s.md#Pod#0'),
+               (1, 'b:k8s.md#Pod#1'), (3, 'b:k8s.md#Node#0');",
+        )
+        .unwrap();
+        // the same relation from two chunks counts once
+        assert_eq!(links(&db, 1).unwrap(), 2);
+        assert_eq!(links(&db, 2).unwrap(), 1);
+        assert_eq!(hubs(&db, 2).unwrap(), [1, 2]);
+        assert_eq!(named(&db, "Node").unwrap(), Some(2));
+        assert_eq!(named(&db, "node").unwrap(), None);
+        // `b:k8s.md#Pod` and not `b:k8s.md#Pods` or another heading
+        assert_eq!(mentioned_in(&db, "b:k8s.md#Pod").unwrap(), [1, 2]);
+        assert_eq!(
+            rows(&db, &[3, 9]).unwrap(),
+            [("kubelet".into(), "".into(), "".into(), 1)]
+        );
     }
 }

@@ -132,6 +132,13 @@ main.full .intro { margin: 0; padding: 8px 16px 0; }
 .g-graph { flex: 1; min-width: 0; display: flex; position: relative; }
 .g-cy { flex: 1; min-width: 0; }
 .g-hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; padding: 16px; text-align: center; }
+/* what is drawn: similar sections or the knowledge graph; the controls of the other kind are hidden */
+.kind-kg .sections-only, .kind-sections .kg-only { display: none; }
+.g-legend { position: absolute; left: 8px; bottom: 8px; font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; pointer-events: none; opacity: 0.9; }
+.g-hits li button.kg { float: right; font-size: 10px; padding: 0 4px; margin-left: 4px; }
+.g-found h3 { font-size: 13px; margin: 12px 0 4px; color: var(--muted); font-weight: normal; }
+.g-found ul { margin: 0; padding-left: 18px; font-size: 12px; }
+.g-found li { word-break: break-all; }
 /* search hits: pick one to draw the sections around it */
 .g-hits { width: 280px; flex: none; border-right: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 8px; }
 .g-hits h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: normal; }

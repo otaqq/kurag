@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::http::{ApiError, App, blocking, namespace_counts, same};
+use crate::kg;
 use crate::sections;
 use crate::store::Namespace;
 
@@ -53,6 +54,8 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             .route("/ui/hubs/{namespace}", get(hubs))
             .route("/ui/around/{namespace}", get(around))
             .route("/ui/section/{namespace}", get(section))
+            .route("/ui/kg/entities/{namespace}", get(kg_entities))
+            .route("/ui/kg/around/{namespace}", get(kg_around))
             .route("/ui/sources", get(crate::http::sources_view))
             .route(
                 "/ui/sources/{name}",
@@ -327,6 +330,213 @@ async fn section(
         let inner = ns.lock();
         let (source, text) = sections::text(&inner.db, &p.key)?.unwrap_or_default();
         Ok(Json(json!({"key": p.key, "source": source, "text": text})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct KgFindQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default = "twenty")]
+    limit: usize,
+}
+
+/// Entities of the namespace's knowledge graph matching q (`kg::find`), or with no q the most linked ones; each
+/// with its type, description and number of relations (`links`).
+async fn kg_entities(
+    State(app): S,
+    Path(name): Path<String>,
+    Query(p): Query<KgFindQuery>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let limit = p.limit.clamp(1, 100);
+    blocking(move || {
+        let ns = open(&app, &name)?;
+        let inner = ns.lock();
+        let db = &inner.db;
+        let eids = if p.q.trim().is_empty() {
+            kg::hubs(db, limit)?
+        } else {
+            kg::find(db, &p.q, limit)?
+        };
+        let mut rows = kg::rows(db, &eids)?;
+        // those named like q (case ignored) come first; among them, "Pod" with many relations before "POD" with few
+        let q = p.q.trim().to_lowercase();
+        rows.sort_by_key(|r| if r.0.to_lowercase() == q { (0, -r.3) } else { (1, 0) });
+        let out = rows
+            .into_iter()
+            .map(|(name, kind, description, links)| {
+                json!({"name": name, "type": kind, "description": description, "links": links})
+            })
+            .collect();
+        Ok(Json(out))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct KgAroundQuery {
+    /// start from this entity (its exact name)
+    #[serde(default)]
+    entity: String,
+    /// or from the entities mentioned in this section
+    #[serde(default)]
+    section: String,
+    /// only what was found in the chunks of this source
+    #[serde(default)]
+    source: String,
+    #[serde(default = "one")]
+    depth: usize,
+    #[serde(default = "sixty")]
+    limit: usize,
+}
+
+/// The source of a chunk or section id (`<source>:<file>#...`).
+fn source_of(id: &str) -> &str {
+    id.split_once(':').map_or("", |(s, _)| s)
+}
+
+/// The relations from one entity to another, drawn as one edge.
+#[derive(Default)]
+struct Pair<'a> {
+    types: Vec<&'a str>,
+    descriptions: Vec<&'a str>,
+    /// the heaviest
+    weight: f64,
+    chunks: Vec<String>,
+}
+
+/// The sections of these chunk ids, each once, in their order.
+fn sections_of(chunks: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in chunks {
+        let s = ids::section_of(c);
+        if !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+        }
+    }
+    out
+}
+
+/// The knowledge graph around an entity, or around the entities a section mentions: the entities reached within
+/// `depth` steps (at most `limit`), the relations walked, and for each the sections it was found in. Only the
+/// neighbourhood is drawn, so a namespace with many entities stays light. The relations from one entity to another
+/// are one edge with their types (an LLM often finds several between two common entities: "contains", "controls",
+/// ...); the walk takes more relations than `limit` so such pairs do not crowd out the entities. `source` keeps what
+/// one source's chunks said (and the start entities); `sources` lists the sources found around, for a filter.
+async fn kg_around(
+    State(app): S,
+    Path(name): Path<String>,
+    Query(p): Query<KgAroundQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let (depth, limit) = (p.depth.clamp(1, 3), p.limit.clamp(1, 300));
+    blocking(move || {
+        let ns = open(&app, &name)?;
+        let mut inner = ns.lock();
+        let start = if !p.entity.is_empty() {
+            let Some(eid) = kg::named(&inner.db, &p.entity)? else {
+                return Err(ApiError::Status(
+                    StatusCode::NOT_FOUND,
+                    format!("no entity {}", p.entity),
+                ));
+            };
+            vec![eid]
+        } else if !p.section.is_empty() {
+            let mut eids = kg::mentioned_in(&inner.db, &p.section)?;
+            eids.truncate(limit);
+            eids
+        } else {
+            return Err(ApiError::Status(
+                StatusCode::BAD_REQUEST,
+                "entity or section is needed".into(),
+            ));
+        };
+        let starts: Vec<String> = kg::rows(&inner.db, &start)?.into_iter().map(|r| r.0).collect();
+        let mut around = inner.kg_around(&start, depth, limit * 4)?;
+        around.entities.truncate(limit.max(start.len()));
+        let db = &inner.db;
+        let mut sources: Vec<&str> = around
+            .entities
+            .iter()
+            .flat_map(|e| e.3.iter())
+            .chain(around.relations.iter().flat_map(|r| r.5.iter()))
+            .map(|c| source_of(c))
+            .filter(|s| !s.is_empty())
+            .collect();
+        sources.sort();
+        sources.dedup();
+        let keep = |chunks: &[String]| p.source.is_empty() || chunks.iter().any(|c| source_of(c) == p.source);
+        let only = |chunks: &[String]| -> Vec<String> {
+            chunks
+                .iter()
+                .filter(|c| p.source.is_empty() || source_of(c) == p.source)
+                .cloned()
+                .collect()
+        };
+        let drawn: Vec<&str> = around.entities.iter().map(|e| e.0.as_str()).collect();
+        // (source, target) -> what was found between them, in the order walked
+        let mut pairs: Vec<((&str, &str), Pair)> = Vec::new();
+        for (source, target, kind, description, weight, chunks) in &around.relations {
+            if !keep(chunks) || !drawn.contains(&source.as_str()) || !drawn.contains(&target.as_str()) {
+                continue;
+            }
+            let key = (source.as_str(), target.as_str());
+            let i = match pairs.iter().position(|(k, _)| *k == key) {
+                Some(i) => i,
+                None => {
+                    pairs.push((key, Pair::default()));
+                    pairs.len() - 1
+                }
+            };
+            let v = &mut pairs[i].1;
+            v.types.push(kind);
+            if !description.is_empty() {
+                v.descriptions.push(description);
+            }
+            v.weight = v.weight.max(*weight);
+            v.chunks.extend(only(chunks));
+        }
+        let mut edges = Vec::new();
+        let mut touched: Vec<&str> = Vec::new();
+        for (
+            (source, target),
+            Pair {
+                types,
+                descriptions,
+                weight,
+                chunks,
+            },
+        ) in pairs
+        {
+            touched.extend([source, target]);
+            let label = match types.len() {
+                0..=2 => types.join(", "),
+                n => format!("{}, {}, +{}", types[0], types[1], n - 2),
+            };
+            edges.push(
+                json!({"id": format!("{source}|{target}"), "source": source, "target": target,
+                "label": label, "types": types, "descriptions": descriptions, "weight": weight,
+                "sections": sections_of(&chunks)}),
+            );
+        }
+        let mut nodes = Vec::new();
+        for (name, kind, description, chunks) in &around.entities {
+            let first = starts.contains(name);
+            if !(first || keep(chunks) || touched.contains(&name.as_str())) {
+                continue;
+            }
+            let links = match kg::named(db, name)? {
+                Some(eid) => kg::links(db, eid)?,
+                None => 0,
+            };
+            nodes.push(
+                json!({"id": name, "name": name, "type": kind, "description": description, "links": links,
+                "start": first, "sections": sections_of(&only(chunks))}),
+            );
+        }
+        Ok(Json(
+            json!({"start": starts, "nodes": nodes, "edges": edges, "sources": sources}),
+        ))
     })
     .await
 }

@@ -298,6 +298,29 @@ Keywords holding one another (再起動 and 再起動方法) count once. The lab
 shown and kept in `section_labels`; upserting or deleting the section's chunks, a knowledge-graph upsert or delete
 that touches them, or `/rebuild` forgets it.
 
+### The knowledge graph in the view
+
+The same page switches between **similar sections** and the **knowledge graph** of the namespace (the entities and
+relations clients sent to `/kg/upsert`). A namespace can hold tens of thousands of entities, so the view draws one
+neighbourhood at a time (`/ui/kg/around`):
+
+- **Where it starts**: an entity (picked in the list, searched by name and description as `/kg/search` finds
+  them, or one of the entities with the most relations before any search), or a section: its button "KG" (in the
+  list and in the section's panel) draws the entities its chunks mention, the most mentioned first.
+- **What is drawn**: the entities reached within `depth` steps (60 at most), walked through the graph backend
+  like `/kg/search`. A dot is an entity, its colour its type and its size the log of its relations (each
+  source, target and type counted once, however many chunks said it). An arrow is every relation from one entity
+  to another, grouped: an LLM often finds several between two common entities ("contains", "controls", ... 15
+  between Kubernetes and Pod in a Kubernetes shelf), which as separate edges filled the 60 with one pair. The walk
+  takes four times as many relations as it draws entities for the same reason.
+- **Where it was found**: an entity's or a relation's panel lists the sections its chunks belong to; one opens the
+  similar-sections view around that section with its text.
+- **Source**: the sources found around can be kept to one; then only relations and entities found in that source's
+  chunks are drawn (and the start).
+
+A legend says what a dot and a line mean in each view, and which colour is which type. Measured on a copy of a
+Kubernetes shelf (3,074 chunks, 9,220 entities, debug build on one machine): the 60 entities around Pod in 0.05 s.
+
 Measured on a copy of a real data set (47 namespaces, mostly books, up to 33,000 chunks; 4 vCPU): drawing the
 sections around a hub the first time, labels included, took 138 ms at the median and 1.0 s at most; drawn again,
 10 ms and 19 ms. Most of the first time is counting each candidate term in the full-text index. Listing the hubs
