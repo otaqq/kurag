@@ -1064,7 +1064,7 @@ pub fn run(
             .get("max_minutes")
             .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)));
         let deadline = max_minutes.map(|m| now() + m * 60.0);
-        let ocr = match crate::ocr::Ocr::from(src, deadline) {
+        let ocr = match crate::ocr::Ocr::from(src, deadline, env) {
             Ok(o) => o,
             Err(e) => {
                 errors += 1;
@@ -1171,7 +1171,12 @@ pub fn run(
                 // OCR'd files: its settings in the stamp too, so turning it on reads the scanned books again
                 let ocr_here = ocr.as_ref().filter(|o| o.applies(rel, &ns));
                 let stamp = match ocr_here {
-                    Some(o) => json!([meta.len(), mtime_ns as i64, ns, format!("{settings}+ocr:{}", o.hash)]),
+                    Some(o) => json!([
+                        meta.len(),
+                        mtime_ns as i64,
+                        ns,
+                        format!("{settings}+ocr:{}", o.stamp(&ns))
+                    ]),
                     None => json!([meta.len(), mtime_ns as i64, ns, settings]),
                 };
                 let fkey = format!("{prefix}{rel}");
@@ -1194,7 +1199,7 @@ pub fn run(
                     seen.extend(parts_by_file.get(rel).cloned().unwrap_or_default());
                     continue;
                 };
-                let text = match ocr_here.map(|o| o.fill(path, text.clone(), &paths.cache)) {
+                let text = match ocr_here.map(|o| o.fill(path, text.clone(), &paths.cache, &ns)) {
                     None => text,
                     Some(Ok(t)) => t,
                     Some(Err(crate::ocr::Unfinished::Time)) => {
@@ -1207,6 +1212,17 @@ pub fn run(
                             max_minutes.unwrap_or(0.0)
                         ));
                         break;
+                    }
+                    Some(Err(crate::ocr::Unfinished::NoMachine)) => {
+                        // read in a later run; the old parts stay, and the stamp is not kept, so it is opened again
+                        let parts = parts_by_file.get(rel).cloned().unwrap_or_default();
+                        if reporting {
+                            let mut r = file_report(rel, &ns, parts.len(), true, mtime_ns as f64 / 1e9);
+                            r["reason"] = json!("scanned: OCR waits for a machine to read it (a later run)");
+                            report.push(r);
+                        }
+                        seen.extend(parts);
+                        continue;
                     }
                     Some(Err(crate::ocr::Unfinished::Failed)) => {
                         errors += 1;

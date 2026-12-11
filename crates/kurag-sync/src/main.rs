@@ -22,6 +22,7 @@
 
 mod asks;
 mod config;
+mod doclang;
 mod entities;
 mod extract;
 mod html;

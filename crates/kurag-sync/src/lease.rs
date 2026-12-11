@@ -13,6 +13,7 @@ use toml::Table;
 
 use crate::extract::log;
 
+#[derive(Clone)]
 pub struct LeaseCfg {
     pub url: String,
     pub job: String,

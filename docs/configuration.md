@@ -271,7 +271,44 @@ next run.
 
 Measured on one machine (2026-12-09, 4-core CPU, OCRmyPDF with Tesseract 5.5, 10 pages each): a scanned Japanese
 book 2.9 s per page with readable text; an English mathematics book 0.6 s per page, prose readable, formulas broken.
-Books with many formulas need another reader, so leave their namespaces out with `skip`.
+Books with many formulas need another reader: a vision model (below), or leave their namespaces out with `skip`.
+
+#### Scanned books with formulas: a vision model (`[source.ocr.model]`)
+
+```toml
+[source.ocr.model]
+namespaces = ["academic.math", "academic.phys"]   # these (and below) are read by the model, the rest by the command
+model = "ibm-granite/granite-docling-v2-500m"     # its name on the server
+key_env = "OCR_API_KEY"                           # the servers' bearer key, from the env file (optional)
+# urls = ["http://gpu-host:8095/v1"]              # fixed OpenAI-compatible servers, or leased ones:
+# prompt = "<doclang>"   dpi = 144   parallel = 2   max_tokens = 8192   (defaults)
+[source.ocr.model.lease]                          # machines from a tasukeai scheduler (as [extract.lease])
+url = "http://tasukeai:9660"
+job = "ocr"                                       # a spread job whose endpoint is the machine's server (default)
+count = 4
+```
+
+Each scanned page of those namespaces is rendered by `pdftoppm` (`dpi`) and sent as an image with the `prompt` to
+`<server>/chat/completions`. The answer is DocLang, the page markup of the Granite Docling v2 models; kurag-sync turns
+it into Markdown: formulas stay LaTeX (`$…$` inside a line, `$$…$$` on their own), page headers and footers and
+pictures are left out, table cells become `|` rows. `parallel` pages go to each server at a time.
+
+The servers are the fixed `urls`, or machines leased at the first such book of the run (given back when the
+source's run ends). A machine taken back (its owner came back, it got hot) gets no more pages; when no machine is
+free, or none is left, the book keeps its old parts and its pages read so far, and a later run goes on (no error).
+The model, prompt and dpi are the stamp of those books, so changing them reads them again; the servers are not.
+
+A server for this: [mlx-vlm](https://github.com/Blaizzy/mlx-vlm) on Apple silicon
+(`python -m mlx_vlm.server --port 8095` with `MLX_VLM_SERVER_API_KEY` set; it keeps DocLang's markup in the answer).
+Docling's own pipeline names vLLM for NVIDIA GPUs (`vllm serve ibm-granite/granite-docling-v2-500m`, newer than
+0.34, with transformers 5.23 or newer; not tried here). Ollama's `ibm/granite-docling:258m` is the older model, whose
+formulas broke on scanned mathematics books like Tesseract's, and Ollama's OpenAI-compatible route dropped its markup.
+
+Measured (2026-12-11, one scanned English mathematics book, 144 dpi): granite-docling-v2-500m on an Apple M4 (16 GB,
+mlx-vlm 0.8.4) 11-14 s per page alone, 2 pages in 14 s two at a time, about 2.1 GB; on an M5 9.6 s; formulas inside
+sentences come out as LaTeX (`\mathbb{K}\supseteq[M]`, `a^{-1}`). granite-docling-v2-2b: about 52 s per page on
+the M4 (5.8 GB), much the same reading. A scanned Japanese physics book: 9.3 s per page, numbered display formulas
+and Japanese prose read well.
 
 ### Web sources
 
