@@ -8,6 +8,7 @@ mod http;
 mod import;
 mod jobs;
 mod kg;
+mod machines;
 mod recall;
 mod schedule;
 mod search;
@@ -122,6 +123,7 @@ async fn main() {
             std::process::exit(2);
         }),
         usage: usage::Usage::default(),
+        tasukeai: machines::Tasukeai::from(&cfg),
         cfg,
     });
     // the files searches returned, written once a minute (usage.rs)

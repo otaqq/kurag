@@ -22,6 +22,25 @@ The server is set up by environment variables; the sync client by a TOML file of
 | `GRAPH_URL` | none | the HelixDB server, for that backend |
 | `UI_USER`, `UI_PASSWORD` | none | the graph view at `/ui` (Basic login); no `/ui` without a password |
 | `HOOK_SECRET` | none | the secret push webhooks are signed with (`POST /hooks/forgejo`); no hooks without it |
+| `TASUKEAI_URL` | none | the tasukeai kurag-sync takes machines from; the home page then shows its machines ("Machines on the home page") |
+| `TASUKEAI_API_KEY` | none | sent as `X-API-Key` when tasukeai asks for one |
+| `TASUKEAI_JOBS` | `extract,ocr` | the tasukeai jobs kurag's leases are for (`[extract.lease]`, `[source.ocr.model.lease]`) |
+
+### Machines on the home page
+
+kurag-sync sends heavy work to other machines through tasukeai leases: knowledge-graph extraction and the paper
+judge (`[extract.lease]`, job `extract`) and the vision model of scanned books (`[source.ocr.model.lease]`, job
+`ocr`). With `TASUKEAI_URL`, the server asks tasukeai for its leases, holds and, for each job of `TASUKEAI_JOBS`,
+which machines are usable now and why the others are not (`/assess`), and the home page shows one card per machine
+on top: kurag's lease (and kurag's running job that reports that machine's endpoint), another job's lease, a hold,
+free, or not usable now, with the reasons. Every 10 s. A lease of kurag's jobs can be given back from its card;
+kurag-sync's next renew finds it gone, drops that machine and goes on with the others. Leases of other jobs are
+not kurag's to end and are refused. The server trusts the system's CA bundle (a tasukeai behind a private CA:
+mount the bundle into the container).
+
+Choosing machines stays in tasukeai (its rules, priorities, holds), not in kurag's screens. dojou places runs
+itself because it keeps a queue of runs to place; kurag-sync has no such queue: each run takes what tasukeai says is
+free for its job and spreads its work over those machines.
 
 Every namespace must use the same embedding model: hits of several namespaces are merged by cosine, and the
 dimensions of the first vectors stored fix those of the namespace. Changing the model means sending everything again

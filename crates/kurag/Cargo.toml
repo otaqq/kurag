@@ -16,7 +16,7 @@ kurag-core = { path = "../kurag-core" }
 axum = "0.8"
 base64 = "0.22"
 half = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "blocking"] }  # the system CA bundle, as kurag-sync: a scheduler with a private CA is trusted as the system trusts it
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }  # a source's [source.map] is read in its order

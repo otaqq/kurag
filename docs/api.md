@@ -364,5 +364,6 @@ sections, sections linked to one and the text of a section, or the knowledge gra
 web page carries its `url` (its chunks' source), which the page's lists link to. The
 sources page uses `/ui/sources`, `/ui/sources/<name>`, `/ui/sources/<name>/files`, `/ui/roots` and `/ui/asks`, which
 are `GET /sources`, `PUT` and `DELETE /sources/<name>`, `GET /sources/<name>/files`, the roots above and the asks
-behind the page's login. The sources page also lists the files searches have not returned (`/ui/unused`, `GET /unused`). The home page (the dashboard) and the jobs page use `/ui/jobs` and `/ui/freshness` (`GET /jobs`, `GET
+behind the page's login. The home page shows the machines kurag's work can go to (`/ui/machines`; `DELETE /ui/machines/leases/<id>` gives one
+of kurag's leases back; configuration.md, "Machines on the home page"). The sources page also lists the files searches have not returned (`/ui/unused`, `GET /unused`). The home page (the dashboard) and the jobs page use `/ui/jobs` and `/ui/freshness` (`GET /jobs`, `GET
 /freshness`).

@@ -93,6 +93,9 @@ pub async fn run(path: &Path, data: &Path) -> Result<(), String> {
         vector_url: None,
         graph_backend: String::new(),
         graph_url: None,
+        tasukeai_url: None,
+        tasukeai_key: None,
+        tasukeai_jobs: Vec::new(),
     };
     let embedder = Embedder::new(&cfg);
     let store = Store::new(data.to_path_buf(), None);

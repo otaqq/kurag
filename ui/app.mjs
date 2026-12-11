@@ -34,6 +34,12 @@ const MSG = {
     g_links: (n) => `${n} links`, g_chunks: (n) => `${n} chunks`,
     g_start: (ns) => `Pick a section on the left, or search ${ns}, to see the sections around it.`,
     g_empty: "No namespace yet.",
+    machines: "Machines",
+    machinesHelp: (jobs) => `Where kurag's work (tasukeai jobs ${jobs}) can go, and what each machine is doing now. Machines are chosen by tasukeai (its rules, priorities and holds); here kurag can give its own leases back. Every 10 s.`,
+    m_kurag: (j) => `kurag: ${j}`, m_other: (j) => `in use: ${j} (outside kurag)`, m_hold: (j) => `held by hand: ${j}`,
+    m_free: "free", m_notNow: "not usable now", m_usable: "usable",
+    m_job: (id, kind, what) => `job #${id} ${kind} ${what}`, m_until: (d) => `until ${d}`,
+    m_give: "give back", m_giveHelp: "End this lease: kurag-sync drops the machine at its next renew and goes on with the others",
     unusedTitle: "Not used by searches",
     unusedHelp: "Files of this source that searches (/search) have not returned: candidates to drop. Evaluations sent with count: false are not counted.",
     unusedEver: "never since counting began", unusedDays: (n) => `not for ${n} days`, unusedLoad: "List",
@@ -157,6 +163,12 @@ const MSG = {
     g_links: (n) => `つながり ${n}`, g_chunks: (n) => `チャンク ${n}`,
     g_start: (ns) => `左の節を選ぶか、${ns} を検索すると、まわりの節を描きます。`,
     g_empty: "棚はまだありません。",
+    machines: "機械",
+    machinesHelp: (jobs) => `kurag の仕事（tasukeai の job: ${jobs}）を送れる機械と、それぞれが今していること。機械を選ぶのは tasukeai（決まり・優先順位・hold）で、ここでは kurag が借りている lease を返せます。10 秒ごとに更新。`,
+    m_kurag: (j) => `kurag が使用中: ${j}`, m_other: (j) => `使用中: ${j}（kurag の外）`, m_hold: (j) => `手で止めている: ${j}`,
+    m_free: "空き", m_notNow: "今は使えない", m_usable: "使える",
+    m_job: (id, kind, what) => `仕事 #${id} ${kind} ${what}`, m_until: (d) => `${d} まで`,
+    m_give: "返す", m_giveHelp: "この lease を終える。kurag-sync は次の renew でこの機械を外し、ほかの機械で続ける",
     unusedTitle: "検索で使われていない資料",
     unusedHelp: "この情報源のファイルのうち、検索（/search）で返っていないもの。捨てる候補です。count: false を付けた評価の検索は数えません。",
     unusedEver: "数え始めてから一度も", unusedDays: (n) => `${n} 日のあいだ`, unusedLoad: "一覧を出す",
@@ -373,10 +385,39 @@ function Freshness({ ns, walls }) {
     </table></div>`}`;
 }
 
+// ---------- machines: where kurag's work can go (tasukeai), what each is doing; on top of the home page ----------
+function Machines() {
+  const [d, setD] = useState(null), [err, setErr] = useState(null);
+  const load = () => get("ui/machines").then(v => { setD(v); setErr(null); }, e => setErr(e.message));
+  useEffect(() => { load(); const id = setInterval(load, 10000); return () => clearInterval(id); }, []);
+  if (!d || d.machines === null) return null;  // no TASUKEAI_URL: kurag's work stays on this machine
+  const give = (id) => send("DELETE", "ui/machines/leases/" + encodeURIComponent(id)).then(load, e => setErr(e.message));
+  return html`<h2>${t("machines")}</h2>
+    <p class="help">${t("machinesHelp", d.jobs.join(", "))}</p>
+    ${err || d.error ? html`<p class="warn">${err || d.error}</p>` : null}
+    <div class="mcards">${d.machines.map(m => {
+      const mine = m.leases.filter(l => l.kurag), other = m.leases.filter(l => !l.kurag);
+      const usable = Object.entries(m.jobs).filter(([, j]) => j.usable).map(([k]) => k);
+      const [word, cls] = mine.length ? [t("m_kurag", mine.map(l => l.job).join(", ")), "on"]
+        : other.length ? [t("m_other", other.map(l => l.job).join(", ")), "busy"]
+        : m.holds.length ? [t("m_hold", m.holds.map(h => h.job + (h.note ? `（${h.note}）` : "")).join(", ")), "busy"]
+        : usable.length ? [t("m_free"), "free"] : [t("m_notNow"), "busy"];
+      return html`<div class="mcard">
+        <div class="mhead"><b>${m.name}</b> <span class=${"chip m-" + cls}>${word}</span></div>
+        ${m.kurag.map(j => html`<div class="small">${t("m_job", j.id, j.kind, j.namespace || j.source || "")}</div>`)}
+        ${mine.map(l => html`<div class="small">${l.job} · ${t("m_until", when(l.until))}
+          <button class="small" title=${t("m_giveHelp")} onClick=${() => give(l.id)}>${t("m_give")}</button></div>`)}
+        ${Object.entries(m.jobs).map(([k, j]) => html`<div class="small muted" title=${(j.reasons || []).join("\n")}>
+          ${k}: ${j.usable ? t("m_usable") : (j.reasons || []).join(", ")}</div>`)}
+      </div>`;
+    })}</div>`;
+}
+
 function Home({ ns, jobs, walls, src }) {
   const { n, chunks } = totals(ns);
   const running = jobs ? jobs.running.filter(j => jobVisible(j, walls, src)).length : null;
-  return html`<div class="tiles">
+  return html`<${Machines} />
+    <div class="tiles">
       <a class="tile" href="#/jobs"><div class="tile-n">${running ?? "—"}</div><div class="muted">${t("tileJobs")}</div></a>
       <a class="tile" href="#/namespaces"><div class="tile-n">${fmt(n)}</div><div class="muted">${t("nsCount")}</div></a>
       <div class="tile"><div class="tile-n">${fmt(chunks)}</div><div class="muted">${t("chunkCount")}</div></div>

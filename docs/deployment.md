@@ -37,6 +37,7 @@ VECTOR_BACKEND=txtai VECTOR_URL=http://txtai:9670 \
 | `VECTOR_BACKEND`, `VECTOR_URL`, `GRAPH_BACKEND`, `GRAPH_URL` | `memory`, -, `sqlite`, - | the backends; the services are `http://txtai:9670` and `http://helixdb:8080` |
 | `KURAG_UI_USER`, `KURAG_UI_PASSWORD` | empty | the browser view's login |
 | `KURAG_HOOK_SECRET` | empty | the secret push webhooks are signed with (`POST /hooks/forgejo`); empty: no hooks |
+| `TASUKEAI_URL`, `TASUKEAI_API_KEY`, `TASUKEAI_JOBS` | empty, empty, `extract,ocr` | the machines on the home page (configuration.md, "Machines on the home page") |
 | `KURAG_SYNC_DIR`, `TZ` | `./sync`, `UTC` | the `sync` profile: the folder with `sources.toml`, `.env` and kurag-sync's state; the time zone of cron schedules |
 | `KURAG_VERSION`, `HELIXDB_VERSION` | `latest`, `v0.0.13` | image tags |
 | `KURAG_PORT` | 9650 | published port |

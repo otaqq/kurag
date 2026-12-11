@@ -173,3 +173,9 @@ ul.val code.k { font-weight: 600; }
 .tedit .val-row input { flex: 1; min-width: 20em; font: 12px ui-monospace, monospace; }
 .tomledit textarea { width: 100%; box-sizing: border-box; font: 12px/1.45 ui-monospace, monospace; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 6px; tab-size: 4; }
 .tomledit pre.warn { white-space: pre-wrap; }
+/* machines on the home page */
+.mcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.mcard { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 12px; }
+.mcard .mhead { margin-bottom: 4px; }
+.mcard button.small { padding: 0 6px; margin-left: 4px; }
+.chip.m-on { color: var(--accent); } .chip.m-free { color: var(--ok); } .chip.m-busy { color: var(--warn); }
