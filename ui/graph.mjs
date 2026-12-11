@@ -117,7 +117,7 @@ export function mount(el, { namespace: wanted, t, choose: told, visible = () => 
     const deg = {};
     for (const e of data.edges) for (const x of [e.source, e.target]) deg[x] = (deg[x] || 0) + 1;
     const elements = [
-      ...data.nodes.map((n) => ({ data: { ...n, color: color(n.file), size: 4 + 2 * Math.log2(1 + (deg[n.id] || 0)), tip: place(n) },
+      ...data.nodes.map((n) => ({ data: { ...n, color: color(n.file), size: 3 + 1.5 * Math.log2(1 + (deg[n.id] || 0)), tip: place(n) },
         classes: n.id === center ? "center" : "" })),
       ...data.edges.map((e) => ({ data: { id: `${e.source}|${e.target}`, ...e } })),
     ];
@@ -127,7 +127,7 @@ export function mount(el, { namespace: wanted, t, choose: told, visible = () => 
       elements,
       style: [
         { selector: "node", style: { "background-color": "data(color)", width: "data(size)", height: "data(size)",
-          label: "data(label)", "font-size": 9, color: dark ? "#ddd" : "#333", "text-valign": "bottom", "text-margin-y": 3,
+          label: "data(label)", "font-size": 6, color: dark ? "#ddd" : "#333", "text-valign": "bottom", "text-margin-y": 1,
           "text-max-width": 120, "text-wrap": "ellipsis" } },
         { selector: "edge", style: { "curve-style": "haystack", width: "mapData(weight, 0.4, 0.95, 0.3, 3)", "line-color": dark ? "#556" : "#bbb",
           opacity: "mapData(weight, 0.4, 0.95, 0.25, 0.9)" } },
@@ -135,7 +135,7 @@ export function mount(el, { namespace: wanted, t, choose: told, visible = () => 
         { selector: "node.center", style: { "border-width": 2, "border-color": dark ? "#fff" : "#000", "font-weight": "bold" } },
         { selector: "node:selected", style: { "border-width": 2, "border-color": dark ? "#fff" : "#000" } },
       ],
-      layout: { name: "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 80, randomize: true },
+      layout: { name: "cose", animate: false, nodeRepulsion: 40000, idealEdgeLength: 120, nodeOverlap: 40, randomize: true },
       wheelSensitivity: 0.3,
     });
     cy.on("tap", "node", (ev) => open(ev.target.data()));
@@ -248,7 +248,7 @@ export function mount(el, { namespace: wanted, t, choose: told, visible = () => 
   // ---- The knowledge graph: entities as dots (colour by type, size by number of relations), relations as arrows
   function drawKg() {
     const elements = [
-      ...data.nodes.map((n) => ({ data: { ...n, label: n.name, color: color(n.type || "-"), size: 4 + 2 * Math.log2(1 + n.links),
+      ...data.nodes.map((n) => ({ data: { ...n, label: n.name, color: color(n.type || "-"), size: 3 + 1.5 * Math.log2(1 + n.links),
         tip: [n.name, n.type, t("g_links", n.links), n.description].filter(Boolean).join("\n") }, classes: n.start ? "center" : "" })),
       ...data.edges.map((e) => ({ data: { ...e, tip: [`${e.source} → ${e.target}`, e.types.join(", ")].join("\n") } })),
     ];
@@ -258,17 +258,17 @@ export function mount(el, { namespace: wanted, t, choose: told, visible = () => 
       elements,
       style: [
         { selector: "node", style: { "background-color": "data(color)", width: "data(size)", height: "data(size)",
-          label: "data(label)", "font-size": 10, color: dark ? "#ddd" : "#333", "text-valign": "bottom", "text-margin-y": 3,
+          label: "data(label)", "font-size": 6, color: dark ? "#ddd" : "#333", "text-valign": "bottom", "text-margin-y": 1,
           "text-max-width": 140, "text-wrap": "ellipsis" } },
         { selector: "edge", style: { "curve-style": "bezier", width: 1.2, "line-color": dark ? "#667" : "#aaa",
           "target-arrow-shape": "triangle", "target-arrow-color": dark ? "#667" : "#aaa", "arrow-scale": 0.8,
-          label: "data(label)", "font-size": 8, color: dark ? "#aab" : "#666", "text-rotation": "autorotate",
+          label: "data(label)", "font-size": 5, color: dark ? "#aab" : "#666", "text-rotation": "autorotate",
           "text-background-color": dark ? "#222" : "#fff", "text-background-opacity": 0.7, "text-background-padding": 1 } },
         { selector: ".faded", style: { opacity: 0.1 } },
         { selector: "node.center", style: { "border-width": 2, "border-color": dark ? "#fff" : "#000", "font-weight": "bold" } },
         { selector: ":selected", style: { "border-width": 2, "border-color": dark ? "#fff" : "#000", "line-color": dark ? "#fff" : "#000" } },
       ],
-      layout: { name: "cose", animate: false, nodeRepulsion: 12000, idealEdgeLength: 110, randomize: true },
+      layout: { name: "cose", animate: false, nodeRepulsion: 40000, idealEdgeLength: 140, nodeOverlap: 40, randomize: true },
       wheelSensitivity: 0.3,
     });
     cy.on("tap", "node", (ev) => openEntity(ev.target.data()));
