@@ -69,6 +69,8 @@ impl Tasukeai {
     pub async fn view(&self, running: &[Value]) -> Result<Value, String> {
         let leases = self.get("/leases").await?;
         let holds = self.get("/holds").await?;
+        // where each job is installed, and the rules that keep a machine out (#38)
+        let rules = self.get("/rules").await?;
         let mut order: Vec<String> = Vec::new();
         let mut machines: HashMap<String, Value> = HashMap::new();
         let mut endpoints: Vec<(String, String)> = Vec::new(); // (endpoint, machine)
@@ -122,8 +124,41 @@ impl Tasukeai {
                 }
             }
         }
+        for (m, v) in machines.iter_mut() {
+            let installed: serde_json::Map<String, Value> = self
+                .jobs
+                .iter()
+                .map(|j| {
+                    let on = rules["jobs"][j]["machines"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|x| x == m));
+                    (j.clone(), json!(on))
+                })
+                .collect();
+            v["installed"] = Value::Object(installed);
+            v["rules"] = json!(self.mine(&rules["machines"][m]["rules"]));
+        }
+        let job_rules: serde_json::Map<String, Value> = self
+            .jobs
+            .iter()
+            .map(|j| (j.clone(), json!(self.mine(&rules["jobs"][j]["rules"]))))
+            .collect();
         let list: Vec<Value> = order.iter().filter_map(|m| machines.remove(m)).collect();
-        Ok(json!({"jobs": self.jobs, "machines": list}))
+        Ok(json!({"jobs": self.jobs, "machines": list, "job_rules": job_rules}))
+    }
+
+    /// The rules that apply to kurag's jobs: those for every job (`jobs` null) or naming one of them.
+    fn mine(&self, rules: &Value) -> Vec<Value> {
+        rules
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| match r["jobs"].as_array() {
+                None => true,
+                Some(js) => js.iter().any(|j| self.jobs.iter().any(|k| j == k.as_str())),
+            })
+            .cloned()
+            .collect()
     }
 
     /// Give back one of kurag's leases (a lease of another job is refused: it is not kurag's to end).

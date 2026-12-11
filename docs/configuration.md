@@ -35,7 +35,9 @@ which machines are usable now and why the others are not (`/assess`), and the ho
 on top: kurag's lease (and kurag's running job that reports that machine's endpoint), another job's lease, a hold,
 free, or not usable now, with the reasons. Every 10 s. A lease of kurag's jobs can be given back from its card;
 kurag-sync's next renew finds it gone, drops that machine and goes on with the others. Leases of other jobs are
-not kurag's to end and are refused. The server trusts the system's CA bundle (a tasukeai behind a private CA:
+not kurag's to end and are refused. Under the cards, a folded table shows where kurag's jobs are installed (machines x
+jobs) and the rules that keep each machine out, in words (`/rules`: a rule holds while its signal is below its `min`
+or above its `max`; one naming jobs applies only to those). The server trusts the system's CA bundle (a tasukeai behind a private CA:
 mount the bundle into the container).
 
 Choosing machines stays in tasukeai (its rules, priorities, holds), not in kurag's screens. dojou places runs

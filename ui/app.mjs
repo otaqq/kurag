@@ -35,6 +35,9 @@ const MSG = {
     g_start: (ns) => `Pick a section on the left, or search ${ns}, to see the sections around it.`,
     g_empty: "No namespace yet.",
     machines: "Machines",
+    machine: "Machine", allocTitle: "Where kurag's jobs are installed, and the rules", allocRules: "Kept out when",
+    allocHelp: "From tasukeai's configuration (GET /rules): ✓ the job is installed on the machine. A machine is kept out while a rule holds; a rule without [jobs] applies to every job. Change them in tasukeai's TOML.",
+    allocRule: (because, when) => `${because} (${when})`,
     machinesHelp: (jobs) => `Where kurag's work (tasukeai jobs ${jobs}) can go, and what each machine is doing now. Machines are chosen by tasukeai (its rules, priorities and holds); here kurag can give its own leases back. Every 10 s.`,
     m_kurag: (j) => `kurag: ${j}`, m_other: (j) => `in use: ${j} (outside kurag)`, m_hold: (j) => `held by hand: ${j}`,
     m_free: "free", m_notNow: "not usable now", m_usable: "usable",
@@ -164,6 +167,9 @@ const MSG = {
     g_start: (ns) => `左の節を選ぶか、${ns} を検索すると、まわりの節を描きます。`,
     g_empty: "棚はまだありません。",
     machines: "機械",
+    machine: "機械", allocTitle: "kurag の job を入れている機械と、外す決まり", allocRules: "外すとき",
+    allocHelp: "tasukeai の設定から（GET /rules）。✓ はその機械にその job が入っていること。決まりに当たっている間、その機械は外れます。[job] の無い決まりは、すべての job に効きます。変えるのは tasukeai の TOML です。",
+    allocRule: (because, when) => `${because}（${when}）`,
     machinesHelp: (jobs) => `kurag の仕事（tasukeai の job: ${jobs}）を送れる機械と、それぞれが今していること。機械を選ぶのは tasukeai（決まり・優先順位・hold）で、ここでは kurag が借りている lease を返せます。10 秒ごとに更新。`,
     m_kurag: (j) => `kurag が使用中: ${j}`, m_other: (j) => `使用中: ${j}（kurag の外）`, m_hold: (j) => `手で止めている: ${j}`,
     m_free: "空き", m_notNow: "今は使えない", m_usable: "使える",
@@ -410,7 +416,24 @@ function Machines() {
         ${Object.entries(m.jobs).map(([k, j]) => html`<div class="small muted" title=${(j.reasons || []).join("\n")}>
           ${k}: ${j.usable ? t("m_usable") : (j.reasons || []).join(", ")}</div>`)}
       </div>`;
-    })}</div>`;
+    })}</div>
+    <details class="alloc"><summary>${t("allocTitle")}</summary>
+      <p class="help">${t("allocHelp")}</p>
+      <div class="scroll"><table>
+        <thead><tr><th>${t("machine")}</th>${d.jobs.map(j => html`<th>${j}</th>`)}<th>${t("allocRules")}</th></tr></thead>
+        <tbody>${d.machines.map(m => html`<tr><td><b>${m.name}</b></td>
+          ${d.jobs.map(j => html`<td>${(m.installed || {})[j] ? "✓" : html`<span class="muted">—</span>`}</td>`)}
+          <td class="small">${(m.rules || []).map(r => html`<div>${ruleText(r, d.jobs)}</div>`)}</td></tr>`)}</tbody>
+      </table></div>
+      ${Object.entries(d.job_rules || {}).filter(([, rs]) => rs.length).map(([j, rs]) => html`<p class="small"><b>${j}</b>: ${rs.map(r => ruleText(r, d.jobs)).join(" · ")}</p>`)}
+    </details>`;
+}
+
+// A tasukeai rule in words: when it keeps a machine out, and for which of kurag's jobs
+function ruleText(r, jobs) {
+  const when = r.min !== null && r.min !== undefined ? `${r.signal} < ${r.min}` : `${r.signal} > ${r.max}`;
+  const only = r.jobs ? r.jobs.filter(j => jobs.includes(j)) : null;
+  return t("allocRule", r.because, when) + (only ? ` [${only.join(", ")}]` : "");
 }
 
 function Home({ ns, jobs, walls, src }) {
