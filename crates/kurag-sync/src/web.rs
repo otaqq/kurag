@@ -1398,11 +1398,7 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
                     } else {
                         r.url.clone()
                     };
-                    let rel = format!(
-                        "{}/{}.md",
-                        crate::linked::slug(n),
-                        crate::linked::file_name(&r.tag, "._-")
-                    );
+                    let rel = crate::linked::under(n, &format!("{}.md", crate::linked::file_name(&r.tag, "._-")));
                     let mut more: Vec<(&str, Value)> = Vec::new();
                     if let Some(raw) = crate::linked::pointer(&r.body) {
                         // notes kept in the repository rarely change: the file is fetched once
@@ -1479,7 +1475,7 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
                         made_keys.push(key);
                         continue;
                     }
-                    let rel = format!("{}/{}", crate::linked::slug(n), crate::linked::wiki_file(&t));
+                    let rel = crate::linked::under(n, &crate::linked::wiki_file(&t));
                     // a file already there at this revision (written before the state knew it, e.g. by another
                     // tool into `dir`): taken as it is, not asked again
                     if !reference

@@ -107,6 +107,16 @@ pub fn named_links(text: &str) -> Vec<(String, String)> {
     out
 }
 
+/// The file `file` of the link named `name`: under its folder (`slug`), or directly in the source's folder when the
+/// name has no ASCII letter or digit (a Japanese name), as the collector before #42 kept them.
+pub fn under(name: &str, file: &str) -> String {
+    let file = file.trim_start_matches('/');
+    match slug(name) {
+        s if s.is_empty() => file.to_string(),
+        s => format!("{s}/{file}"),
+    }
+}
+
 /// A folder name from a link's name: lower case letters and digits, `-` between.
 pub fn slug(name: &str) -> String {
     let mut out = String::new();
@@ -571,6 +581,8 @@ mod tests {
             ]
         );
         assert_eq!(slug("Talos Linux"), "talos-linux");
+        assert_eq!(under("Talos Linux", "v1.md"), "talos-linux/v1.md");
+        assert_eq!(under("数学", "群.md"), "群.md");
         let skip: Vec<String> = SKIP.iter().map(|s| s.to_string()).collect();
         for t in [
             "v1.0.0-rc1",
