@@ -1474,6 +1474,16 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
                         made_keys.push(key);
                         continue;
                     }
+                    let rel = format!("{}/{}", crate::linked::slug(n), crate::linked::wiki_file(&t));
+                    // a file already there at this revision (written before the state knew it, e.g. by another
+                    // tool into `dir`): taken as it is, not asked again
+                    if !reference
+                        && let Ok(have) = std::fs::read_to_string(pages.join(&rel))
+                        && have.contains(&format!("\nrevision: {rev}\n"))
+                    {
+                        made.push((key, rel, have, vec![("revision", json!(rev))]));
+                        continue;
+                    }
                     let body = match wiki.text(lang, &t) {
                         Ok(b) if !b.is_empty() => b,
                         Ok(_) => continue,
@@ -1484,7 +1494,6 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
                             continue;
                         }
                     };
-                    let rel = format!("{}/{}", crate::linked::slug(n), crate::linked::wiki_file(&t));
                     let text = crate::linked::article(&t, &key, rev, &body, cut);
                     made.push((key, rel, text, vec![("revision", json!(rev))]));
                 }
@@ -1797,6 +1806,12 @@ mod tests {
         asked.lock().unwrap().clear();
         fetched(&cfg);
         assert_eq!(api_calls(&asked), 2, "category and revisions only");
+        assert_eq!(read("letters/Alpha.md"), alpha);
+        // a new state (another source, the same folder): the file at the same revision is not asked for again
+        std::fs::remove_dir_all(dir.join("cache")).unwrap();
+        asked.lock().unwrap().clear();
+        fetched(&cfg);
+        assert_eq!(api_calls(&asked), 2, "the file there is at revision 7");
         assert_eq!(read("letters/Alpha.md"), alpha);
         std::fs::remove_dir_all(&dir).unwrap();
     }

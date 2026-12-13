@@ -408,7 +408,7 @@ out. Notes that are only `See <file>.md` (Forgejo projects keep them in the repo
 link (`Category:<Name>`, `#depth=N` to take subcategories N−1 levels down; default 1, its own articles) gives every
 article of the category, at most `max_pages`. The revisions are asked 50 a call and an article's text is asked only
 when its revision changed, each call `interval` seconds apart with `maxlag=5`, waiting as a 429's or 503's
-Retry-After says (Wikimedia's API etiquette). These files are kept, changed and removed like pages (the state keeps
+Retry-After says (Wikimedia's API etiquette). A file already in the folder at the same revision (one another tool wrote into `dir`) is taken as it is, so moving such a folder to a web source does not fetch it again. These files are kept, changed and removed like pages (the state keeps
 them by the release's or article's URL; a release that left the feed is no longer named, so `on_gone = "keep"`, the
 default, keeps it). A feed or a category that could not be read counts as a list not read this run.
 
