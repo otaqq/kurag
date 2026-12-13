@@ -29,6 +29,7 @@ mod html;
 mod jobs;
 mod judge;
 mod lease;
+mod linked;
 mod ocr;
 mod pystr;
 mod read;

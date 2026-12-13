@@ -362,6 +362,15 @@ consider = 20                                  # upvotes at least (below take): 
 genres = "judge-genres.md"                     # a file: the genres and their weights (high, mid, low, none), in your words
 take = 7                                       # score at least (1 to 10): taken
 max = 20                                       # at most this many new judgements a run; the rest the next run
+[source.releases]                              # and/or repository links of the lists give their releases (below)
+newest = 10                                    # releases per repository (default 10)
+skip = ["rc", "alpha", "beta", "nightly", "dev", "pre"]   # words of tags left out (the default); a tag with "/" always
+forgejo_hosts = ["codeberg.org"]               # Forgejo / Gitea hosts (default codeberg.org); github.com always
+max_chars = 100000                             # notes cut at this many characters (default 100,000)
+[source.mediawiki]                             # and/or Wikipedia links of the lists give articles (below)
+max_pages = 3000                               # articles per category link (default 3000)
+max_chars = 100000                             # articles cut at this many characters (default 100,000)
+# api = "https://{lang}.wikipedia.org/w/api.php"   # the default
 interval = 1.0                                 # seconds between requests to one host (default 1; robots' Crawl-delay wins if longer)
 extract = "trafilatura --output-format markdown --formatting --with-metadata --no-comments"   # the default
 on_gone = "keep"                               # keep (default) or delete: pages that answer 404 / 410 three runs in a row, or that the lists no longer name
@@ -383,6 +392,25 @@ matter. Decisions are kept in `cache/web/<name>/judged.json`, so a paper is judg
 rest for the next run. On a 4 GB GPU with gemma3:12b mostly on the CPU a judgement took about a minute. Measured on 30 days (936 papers, 2026-12): 39 papers a
 day (median), upvotes median 11, 9.7 papers a day with 20 or more, 2.8 with 50 or more; an HTML paper is about
 100,000 characters and 20 headings.
+
+`[source.releases]` and `[source.mediawiki]` read some links of `urls` and the `links` files as what they point to,
+not as pages (the others stay pages). With `[source.releases]`, a repository link (`https://github.com/<owner>/<repo>`,
+or the same on a host of `forgejo_hosts`) gives the newest `newest` releases of its release feed (GitHub's
+`releases.atom`, Forgejo's `releases.rss`), one Markdown file each at `<name>/<tag>.md`, where `<name>` is the link's
+name in the list (`- [Name](URL)`, made lower case with `-`; the repository's name for a bare URL). The file starts
+with `# <Name> <tag> (<date>)` and `source: <the release's URL>`, so a hit says which version and when; the notes'
+HTML becomes plain Markdown. A tag with `/` (a sub-package's tag, the same notes again) and one with a word of `skip`
+(the tag split at what is not a letter or digit, and between letters and digits: `v1.0.0-rc1` has `rc`) are left
+out. Notes that are only `See <file>.md` (Forgejo projects keep them in the repository) are replaced by that file
+(its raw address), fetched once. With `[source.mediawiki]`, a link to a Wikipedia article
+(`https://<lang>.wikipedia.org/wiki/<Title>`) gives the article as plain text (the MediaWiki API's TextExtracts) at
+`<name>/<Title>.md`, with `source`, `revision` and `license: CC BY-SA 4.0 (Wikipedia)` under its heading; a category
+link (`Category:<Name>`, `#depth=N` to take subcategories N−1 levels down; default 1, its own articles) gives every
+article of the category, at most `max_pages`. The revisions are asked 50 a call and an article's text is asked only
+when its revision changed, each call `interval` seconds apart with `maxlag=5`, waiting as a 429's or 503's
+Retry-After says (Wikimedia's API etiquette). These files are kept, changed and removed like pages (the state keeps
+them by the release's or article's URL; a release that left the feed is no longer named, so `on_gone = "keep"`, the
+default, keeps it). A feed or a category that could not be read counts as a list not read this run.
 
 `[source.crawl]` follows links: the start pages are fetched, and the links of each page (`<a href>`, without the
 fragment) are followed breadth-first up to `depth` links away, on the start pages' hosts only, when they match an

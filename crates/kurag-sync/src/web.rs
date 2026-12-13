@@ -764,6 +764,9 @@ fn run_extract(cmd: &str, html: &[u8], url: &str) -> Result<String, String> {
 /// What a fetch gives: the folder of the copies (`fetch = "download"`, default), or, for `fetch = "reference"`, each
 /// page's file name with its new text, or None when it did not change (or could not be fetched, or is kept): nothing
 /// of the pages is left on disk, only the fetch state (URL, ETag, Last-Modified, the text's hash).
+/// A file made from a link (linked.rs): its key in the state (a URL), its file, its text, more state fields.
+type Made = (String, String, String, Vec<(&'static str, Value)>);
+
 pub enum Fetched {
     Dir(PathBuf),
     Mem(BTreeMap<String, Option<String>>),
@@ -824,6 +827,8 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     } else {
         std::fs::create_dir_all(&pages).map_err(|e| format!("{}: {e}", pages.display()))?;
+        // the state stays in the cache also when the pages go to `dir`
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let state_path = dir.join("state.json");
     let mut state: Map<String, Value> = std::fs::read_to_string(&state_path)
@@ -998,6 +1003,45 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
                 log(&format!("{name}: sitemap not read: {e}"))
             }
         }
+    }
+    // [source.releases] / [source.mediawiki]: repository and Wikipedia links are not pages (linked.rs)
+    let rel_t = src.get("releases").and_then(toml::Value::as_table);
+    let wiki_t = src.get("mediawiki").and_then(toml::Value::as_table);
+    let mut repos: Vec<(String, String, bool)> = Vec::new(); // (name, base, forgejo)
+    let mut wikis: Vec<(String, String, String, usize)> = Vec::new(); // (name, lang, title, depth)
+    if rel_t.is_some() || wiki_t.is_some() {
+        let mut names: HashMap<String, String> = HashMap::new();
+        for f in strings(src, "links") {
+            if let Ok(text) = std::fs::read_to_string(&f) {
+                for (n, u) in crate::linked::named_links(&text) {
+                    names.entry(u).or_insert(n);
+                }
+            }
+        }
+        let hosts = rel_t
+            .map(|t| strings(t, "forgejo_hosts"))
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| vec!["codeberg.org".to_string()]);
+        let mut pages_only = Vec::new();
+        for p in urls.drain(..) {
+            match crate::linked::classify(&p.url, &hosts, rel_t.is_some(), wiki_t.is_some()) {
+                crate::linked::Kind::Page => pages_only.push(p),
+                crate::linked::Kind::Repo { base, forgejo } => {
+                    let n = names
+                        .get(&p.url)
+                        .cloned()
+                        .unwrap_or_else(|| base.rsplit('/').next().unwrap_or("repo").to_string());
+                    if !repos.iter().any(|r| r.1 == base) {
+                        repos.push((n, base, forgejo));
+                    }
+                }
+                crate::linked::Kind::Wiki { lang, title, depth } => {
+                    let n = names.get(&p.url).cloned().unwrap_or_else(|| title.clone());
+                    wikis.push((n, lang, title, depth));
+                }
+            }
+        }
+        urls = pages_only;
     }
     let mut seen = Vec::new();
     urls.retain(|p| {
@@ -1307,8 +1351,179 @@ pub fn fetch(src: &Table, cache: &Path, judge: Option<&dyn crate::judge::Judge>)
             "{name}: crawl: {left_out} more link(s) found than max_pages ({max_pages}) allows; not taken this run"
         ));
     }
+    // the files of releases and Wikipedia articles (linked.rs), kept by their URL in the state like pages
+    let mut made_keys: Vec<String> = Vec::new();
+    {
+        let max_chars = |t: Option<&Table>| {
+            t.and_then(|t| t.get("max_chars"))
+                .and_then(toml::Value::as_integer)
+                .unwrap_or(100_000)
+                .max(1) as usize
+        };
+        // (key, file, text, more state)
+        let mut made: Vec<Made> = Vec::new();
+        if let Some(t) = rel_t {
+            let newest = t.get("newest").and_then(toml::Value::as_integer).unwrap_or(10).max(1) as usize;
+            let skip: Vec<String> = if t.contains_key("skip") {
+                strings(t, "skip").iter().map(|x| x.to_lowercase()).collect()
+            } else {
+                crate::linked::SKIP.iter().map(|x| x.to_string()).collect()
+            };
+            let cut = max_chars(Some(t));
+            for (n, base, forgejo) in &repos {
+                std::thread::sleep(Duration::from_secs_f64(interval));
+                let feed = format!("{base}/releases.{}", if *forgejo { "rss" } else { "atom" });
+                let rs = match get(&feed) {
+                    Ok(x) => crate::linked::releases(&x),
+                    Err(e) => {
+                        partial = true;
+                        failed += 1;
+                        log(&format!("{name}: releases of {base} not read: {e}"));
+                        continue;
+                    }
+                };
+                let rs: Vec<_> = rs
+                    .into_iter()
+                    .filter(|r| !crate::linked::skipped(&r.tag, &skip))
+                    .take(newest)
+                    .collect();
+                for mut r in rs {
+                    let key = if r.url.is_empty() {
+                        format!("{base}/releases/tag/{}", r.tag)
+                    } else {
+                        r.url.clone()
+                    };
+                    let rel = format!(
+                        "{}/{}.md",
+                        crate::linked::slug(n),
+                        crate::linked::file_name(&r.tag, "._-")
+                    );
+                    let mut more: Vec<(&str, Value)> = Vec::new();
+                    if let Some(raw) = crate::linked::pointer(&r.body) {
+                        // notes kept in the repository rarely change: the file is fetched once
+                        let old = state.get(&key);
+                        let had = old.and_then(|o| o["pointer"].as_str()) == Some(raw.as_str())
+                            && (reference
+                                || old
+                                    .and_then(|o| o["file"].as_str())
+                                    .is_some_and(|f| pages.join(f).exists()));
+                        if had {
+                            same += 1;
+                            made_keys.push(key);
+                            continue;
+                        }
+                        std::thread::sleep(Duration::from_secs_f64(interval));
+                        match get(&raw) {
+                            Ok(text) => {
+                                let mut t = String::new();
+                                let mut rest = text.as_str();
+                                while let Some(i) = rest.find("<!--") {
+                                    t.push_str(&rest[..i]);
+                                    rest = rest[i..].find("-->").map_or("", |j| &rest[i + j + 3..]);
+                                }
+                                t.push_str(rest);
+                                r.body = t.trim().to_string();
+                                more.push(("pointer", json!(raw)));
+                            }
+                            Err(e) => log(&format!("{name}: {}: the notes it points to not read: {e}", r.tag)),
+                        }
+                    }
+                    made.push((key, rel, crate::linked::note(n, &r, cut), more));
+                }
+            }
+        }
+        if let Some(t) = wiki_t {
+            let wiki = crate::linked::Wiki {
+                http: &http,
+                api: t
+                    .get("api")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or("https://{lang}.wikipedia.org/w/api.php")
+                    .to_string(),
+                interval,
+            };
+            let max = t
+                .get("max_pages")
+                .and_then(toml::Value::as_integer)
+                .unwrap_or(3000)
+                .max(1) as usize;
+            let cut = max_chars(Some(t));
+            for (n, lang, title, depth) in &wikis {
+                let got = wiki
+                    .titles(lang, title, *depth, max)
+                    .and_then(|ts| wiki.revisions(lang, &ts));
+                let revs = match got {
+                    Ok(r) => r,
+                    Err(e) => {
+                        partial = true;
+                        failed += 1;
+                        log(&format!("{name}: {title}: {e}"));
+                        continue;
+                    }
+                };
+                for (t, rev) in revs {
+                    let key = crate::linked::article_url(lang, &t);
+                    let old = state.get(&key);
+                    if old.and_then(|o| o["revision"].as_i64()) == Some(rev)
+                        && (reference
+                            || old
+                                .and_then(|o| o["file"].as_str())
+                                .is_some_and(|f| pages.join(f).exists()))
+                    {
+                        same += 1;
+                        made_keys.push(key);
+                        continue;
+                    }
+                    let body = match wiki.text(lang, &t) {
+                        Ok(b) if !b.is_empty() => b,
+                        Ok(_) => continue,
+                        Err(e) => {
+                            partial = true;
+                            failed += 1;
+                            log(&format!("{name}: {t}: {e}"));
+                            continue;
+                        }
+                    };
+                    let rel = format!("{}/{}", crate::linked::slug(n), crate::linked::wiki_file(&t));
+                    let text = crate::linked::article(&t, &key, rev, &body, cut);
+                    made.push((key, rel, text, vec![("revision", json!(rev))]));
+                }
+            }
+        }
+        for (key, rel, text, more) in made {
+            let mut entry = state.get(&key).and_then(Value::as_object).cloned().unwrap_or_default();
+            let sha = sha256_hex(&text);
+            let file = pages.join(&rel);
+            let changed = entry.get("sha").and_then(Value::as_str) != Some(sha.as_str());
+            if reference {
+                if changed {
+                    mem.insert(rel.clone(), Some(text));
+                    fetched += 1;
+                } else {
+                    same += 1;
+                }
+            } else if changed || !file.exists() {
+                if let Some(p) = file.parent() {
+                    std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+                }
+                std::fs::write(&file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
+                fetched += 1;
+            } else {
+                same += 1;
+            }
+            entry.insert("file".into(), json!(rel));
+            entry.insert("sha".into(), json!(sha));
+            entry.insert("gone".into(), json!(0));
+            for (k, v) in more {
+                entry.insert(k.into(), v);
+            }
+            state.insert(key.clone(), Value::Object(entry));
+            made_keys.push(key);
+        }
+    }
     // pages the lists no longer name
-    let named: std::collections::HashSet<&String> = urls.iter().map(|p| &p.url).collect();
+    let mut named: std::collections::HashSet<&String> = urls.iter().map(|p| &p.url).collect();
+    named.extend(made_keys.iter());
     let dropped: Vec<String> = state.keys().filter(|u| !named.contains(u)).cloned().collect();
     if delete_gone && !partial {
         for u in &dropped {
@@ -1507,6 +1722,83 @@ mod tests {
         let got = keys(fetch(&cfg(2), &cache, None).unwrap());
         assert_eq!(got.len(), 4, "{got:?}");
         std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn releases_and_wikipedia_from_a_link_list() {
+        // a Forgejo host (the test site) with a release feed, a release whose notes point to a file, a pre-release;
+        // a MediaWiki API whose one answer serves the category, revision and text queries
+        static PAGES: [(&str, &str); 5] = [
+            (
+                "/o/r/releases.rss",
+                "<rss><channel>\
+                 <item><title>v3-rc1</title><link>http://h/o/r/releases/tag/v3-rc1</link><description>rc</description></item>\
+                 <item><title>v2</title><link>http://h/o/r/releases/tag/v2</link><pubDate>Wed, 02 Dec 2026 08:00:00 +0000</pubDate>\
+                 <description>&lt;p&gt;Fixed &lt;b&gt;x&lt;/b&gt;&lt;/p&gt;</description></item>\
+                 <item><title>v1</title><link>http://h/o/r/releases/tag/v1</link><description>v1 notes</description></item>\
+                 </channel></rss>",
+            ),
+            ("/unused", ""),
+            (
+                "/w/api.php*",
+                r#"{"query":{"categorymembers":[{"ns":0,"title":"Alpha"},{"ns":14,"title":"Category:Sub"}],"pages":[{"title":"Alpha","lastrevid":7,"extract":"Alpha is a letter."}]}}"#,
+            ),
+            ("/p.html", "<p>a page with enough words to be kept as one</p>"),
+            ("/robots.txt", ""),
+        ];
+        let (base, asked) = site(&PAGES);
+        let dir = std::env::temp_dir().join(format!("kurag-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let links = dir.join("links.md");
+        std::fs::write(
+            &links,
+            format!(
+                "- [My Tool]({base}/o/r)\n- [Letters](https://en.wikipedia.org/wiki/Category:Letters)\n- [Page]({base}/p.html)\n"
+            ),
+        )
+        .unwrap();
+        let host = base.trim_start_matches("http://").to_string();
+        let cfg: Table = format!(
+            "name = \"l\"\nextract = \"cat\"\ninterval = 0.0\nlinks = \"{}\"\ndir = \"{}\"\n\
+             [releases]\nforgejo_hosts = [\"{host}\"]\n[mediawiki]\napi = \"{base}/w/api.php\"\n",
+            links.display(),
+            dir.join("pages").display()
+        )
+        .parse()
+        .unwrap();
+        let fetched = |c: &Table| match fetch(c, &dir.join("cache"), None).unwrap() {
+            Fetched::Dir(d) => d,
+            Fetched::Mem(_) => panic!("download"),
+        };
+        let pages = fetched(&cfg);
+        let read = |r: &str| std::fs::read_to_string(pages.join(r)).unwrap_or_default();
+        let v2 = read("my-tool/v2.md");
+        assert!(
+            v2.starts_with("# My Tool v2 (2026-12-02)\n\nsource: http://h/o/r/releases/tag/v2\n\nFixed x"),
+            "{v2}"
+        );
+        assert!(!pages.join("my-tool/v3-rc1.md").exists(), "a pre-release is left out");
+        let alpha = read("letters/Alpha.md");
+        assert!(
+            alpha.contains("revision: 7\nlicense: CC BY-SA 4.0 (Wikipedia)\n\nAlpha is a letter."),
+            "{alpha}"
+        );
+        assert!(
+            pages.join(rel_path(&format!("{base}/p.html"), ".md")).exists(),
+            "other links stay pages"
+        );
+        // again: the article's revision is the same, so its text is not asked for
+        let api_calls = |a: &std::sync::Mutex<Vec<String>>| {
+            a.lock().unwrap().iter().filter(|p| p.starts_with("/w/api.php")).count()
+        };
+        let first = api_calls(&asked);
+        assert_eq!(first, 3, "category, revisions, text");
+        asked.lock().unwrap().clear();
+        fetched(&cfg);
+        assert_eq!(api_calls(&asked), 2, "category and revisions only");
+        assert_eq!(read("letters/Alpha.md"), alpha);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
