@@ -192,7 +192,12 @@ pub fn unescape(x: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let end = rest[..rest.len().min(12)].find(';');
+        // a reference is short: look for its ';' in the first 12 bytes, cut at a character's boundary
+        let mut lim = rest.len().min(12);
+        while !rest.is_char_boundary(lim) {
+            lim -= 1;
+        }
+        let end = rest[..lim].find(';');
         let ent = end.map(|e| &rest[1..e]);
         let ch = match ent {
             Some("amp") => Some('&'),
@@ -1656,6 +1661,8 @@ mod tests {
             unescape("A &#8212; B &#x2014; &amp;lt; &#39;x&#x27; &nbsp;&bogus; & done"),
             "A — B — &lt; 'x'  &bogus; & done"
         );
+        // an & before multi-byte characters is not a reference, and is not cut inside one
+        assert_eq!(unescape("a & b–c–d"), "a & b–c–d");
     }
 
     #[test]
