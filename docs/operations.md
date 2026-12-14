@@ -24,13 +24,18 @@ per namespace: ask for the subtree you need (`"namespaces": ["books.math"]`) rat
 | Part | Grows with | Measured |
 |---|---|---|
 | kurag, `memory` backend | the vectors of the namespaces opened: about `dims` bytes per chunk (8-bit) plus fixed overhead | 320–330 MB resident with 263,000 chunks open (vectors 202 MB); 351 MiB with 285,000 |
-| kurag, `txtai` or `helixdb` backend | SQLite page cache and open namespaces only | 127 MiB with 326,000 chunks in 53 namespaces, after searching all of them; 14 MiB just after start |
+| kurag, `txtai` or `helixdb` backend | SQLite page cache and open namespaces only: up to 256 KiB of page cache per open namespace (`pragma cache_size`) | 127 MiB with 326,000 chunks in 53 namespaces, after searching all of them; 14 MiB just after start. With SQLite's default cache (2,000 KiB) 82 namespaces held 208 MiB; reading every table of the same 82 databases took 164 MiB of cache with the default and 29 MiB with 256 KiB |
 | kurag-txtai | its indexes: about `dims` bytes per chunk (SQ8) plus Python, numpy and faiss | 380 MiB with 326,000 chunks |
 | HelixDB | its caches (it sizes them from the memory it may use) | 1.2 GiB with 47,000 chunks (vectors only), 340–410 MiB more as graph backend |
 
 Estimate for the `memory` backend: `chunks × dims × 1 byte × 1.1 + 100 MB`. For 1 million chunks of 768 dimensions
 that is about 950 MB; past a few million, use `txtai` (its IVF and memory-mapped index kinds keep memory down) on
 a machine that has the room. Namespaces open on first use and stay open.
+
+Each open namespace keeps its SQLite connection, and so its page cache, for the life of the server; that is why the
+cache is kept small. The file's pages stay in the OS page cache, which the kernel gives back when memory is short:
+a query over all 82 namespaces (full-text match and its chunks) took a median 13.0 ms with the default cache and
+13.8 ms with 256 KiB, once the files were in the OS cache (2026-12-14, 30 queries).
 
 ## Disk
 

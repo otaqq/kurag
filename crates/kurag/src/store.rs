@@ -93,6 +93,11 @@ fn in_parts(n: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
     (0..n).step_by(500).map(move |i| i..(i + 500).min(n))
 }
 
+/// SQLite's page cache of one namespace's connection, in KiB. Every namespace keeps its connection open, so
+/// the default (2,000 KiB) grew with the number of namespaces (82 of them took 164 MiB); the OS page cache
+/// keeps the file's pages anyway, and searches were as fast with 256 KiB (operations.md, "Memory").
+const CACHE_KIB: i64 = 256;
+
 impl Namespace {
     fn open(
         name: &str,
@@ -103,7 +108,7 @@ impl Namespace {
         std::fs::create_dir_all(path)?;
         let db = Connection::open(path.join(DB))?;
         db.query_row("pragma journal_mode=wal", [], |_| Ok(()))?;
-        db.execute_batch("pragma synchronous=normal")?;
+        db.execute_batch(&format!("pragma synchronous=normal; pragma cache_size=-{CACHE_KIB}"))?;
         db.execute_batch(&format!(
             "{SCHEMA}{}{}{}{}",
             fts::SCHEMA,
