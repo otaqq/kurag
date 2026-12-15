@@ -46,6 +46,16 @@ Choosing machines stays in tasukeai (its rules, priorities, holds), not in kurag
 itself because it keeps a queue of runs to place; kurag-sync has no such queue: each run takes what tasukeai says is
 free for its job and spreads its work over those machines.
 
+**Turning a machine off for kurag.** The switch on a machine's card keeps it out of kurag's work, for example while
+its GPU is needed for something else. Off (`POST /ui/machines/{name}/off`, with an optional `{"note"}`), kurag sets a
+hold in the scheduler on that machine for each of its jobs (those above), with who, when and the note in the hold's
+note (`kurag: off (me, 2026-01-02T03:04Z): note`); if one of them cannot be set, none is kept. On (`POST
+/ui/machines/{name}/on`), those holds end; holds set by hand or by another tool stay. Who is the page's login
+(`UI_USER`). The state is read from the holds themselves (`off`: `by`, `at`, `note`, or null), so kurag keeps no copy
+of it and ending the holds in the scheduler turns the machine on too. A hold is for a job, whoever asks for it:
+another tool's work of the same jobs is kept out as well, and work of other jobs goes on. A lease kurag-sync holds
+there is refused at its next renew, and it goes on with the other machines.
+
 Every namespace must use the same embedding model: hits of several namespaces are merged by cosine, and the
 dimensions of the first vectors stored fix those of the namespace. Changing the model means sending everything again
 (delete the data folder, run the sync client).

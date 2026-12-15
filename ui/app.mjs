@@ -38,8 +38,11 @@ const MSG = {
     machine: "Machine", allocTitle: "Where kurag's jobs are installed, and the rules", allocRules: "Kept out when",
     allocHelp: "From tasukeai's configuration (GET /rules): ✓ the job is installed on the machine. A machine is kept out while a rule holds; a rule without [jobs] applies to every job. Change them in tasukeai's TOML.",
     allocRule: (because, when) => `${because} (${when})`,
-    machinesHelp: (jobs) => `Where kurag's work (tasukeai jobs ${jobs}) can go, and what each machine is doing now. Machines are chosen by tasukeai (its rules, priorities and holds); here kurag can give its own leases back. Every 10 s.`,
+    machinesHelp: (jobs) => `Where kurag's work (tasukeai jobs ${jobs}) can go, and what each machine is doing now. Machines are chosen by tasukeai (its rules, priorities and holds); here kurag can give its own leases back, and the switch turns a machine off for its jobs. Every 10 s.`,
     m_kurag: (j) => `kurag: ${j}`, m_other: (j) => `in use: ${j} (outside kurag)`, m_hold: (j) => `held by hand: ${j}`,
+    m_off: "off for kurag", m_use: (m) => `use ${m} for kurag`,
+    m_turnOff: (jobs) => `Turn this machine off for kurag: holds in tasukeai for ${jobs}. Other tools' work of the same jobs is kept out too; other jobs go on. Work running there moves on at its next renew.`,
+    m_turnOn: (jobs) => `Turn this machine on for kurag again: its holds on ${jobs} in tasukeai end.`,
     m_free: "free", m_notNow: "not usable now", m_usable: "usable",
     m_job: (id, kind, what) => `job #${id} ${kind} ${what}`, m_until: (d) => `until ${d}`,
     m_give: "give back", m_giveHelp: "End this lease: kurag-sync drops the machine at its next renew and goes on with the others",
@@ -170,8 +173,11 @@ const MSG = {
     machine: "機械", allocTitle: "kurag の job を入れている機械と、外す決まり", allocRules: "外すとき",
     allocHelp: "tasukeai の設定から（GET /rules）。✓ はその機械にその job が入っていること。決まりに当たっている間、その機械は外れます。[job] の無い決まりは、すべての job に効きます。変えるのは tasukeai の TOML です。",
     allocRule: (because, when) => `${because}（${when}）`,
-    machinesHelp: (jobs) => `kurag の仕事（tasukeai の job: ${jobs}）を送れる機械と、それぞれが今していること。機械を選ぶのは tasukeai（決まり・優先順位・hold）で、ここでは kurag が借りている lease を返せます。10 秒ごとに更新。`,
+    machinesHelp: (jobs) => `kurag の仕事（tasukeai の job: ${jobs}）を送れる機械と、それぞれが今していること。機械を選ぶのは tasukeai（決まり・優先順位・hold）で、ここでは kurag が借りている lease を返すことと、スイッチでその機械を kurag の job から外すことができます。10 秒ごとに更新。`,
     m_kurag: (j) => `kurag が使用中: ${j}`, m_other: (j) => `使用中: ${j}（kurag の外）`, m_hold: (j) => `手で止めている: ${j}`,
+    m_off: "kurag では off", m_use: (m) => `${m} を kurag で使う`,
+    m_turnOff: (jobs) => `この機械を kurag の仕事から外す（tasukeai に ${jobs} の hold を置く）。同じ job を使うほかの道具の仕事も入らなくなる。ほかの job は続く。動いている仕事は、次の renew で別の機械に移る。`,
+    m_turnOn: (jobs) => `この機械を kurag の仕事に戻す（tasukeai の ${jobs} の hold を終える）。`,
     m_free: "空き", m_notNow: "今は使えない", m_usable: "使える",
     m_job: (id, kind, what) => `仕事 #${id} ${kind} ${what}`, m_until: (d) => `${d} まで`,
     m_give: "返す", m_giveHelp: "この lease を終える。kurag-sync は次の renew でこの機械を外し、ほかの機械で続ける",
@@ -398,18 +404,23 @@ function Machines() {
   useEffect(() => { load(); const id = setInterval(load, 10000); return () => clearInterval(id); }, []);
   if (!d || d.machines === null) return null;  // no TASUKEAI_URL: kurag's work stays on this machine
   const give = (id) => send("DELETE", "ui/machines/leases/" + encodeURIComponent(id)).then(load, e => setErr(e.message));
+  const turn = (m) => send("POST", "ui/machines/" + encodeURIComponent(m.name) + (m.off ? "/on" : "/off"), {}).then(load, e => { load(); setErr(e.message); });
   return html`<h2>${t("machines")}</h2>
     <p class="help">${t("machinesHelp", d.jobs.join(", "))}</p>
     ${err || d.error ? html`<p class="warn">${err || d.error}</p>` : null}
     <div class="mcards">${d.machines.map(m => {
       const mine = m.leases.filter(l => l.kurag), other = m.leases.filter(l => !l.kurag);
       const usable = Object.entries(m.jobs).filter(([, j]) => j.usable).map(([k]) => k);
-      const [word, cls] = mine.length ? [t("m_kurag", mine.map(l => l.job).join(", ")), "on"]
+      const holds = m.holds.filter(h => !h.kurag);
+      const [word, cls] = m.off ? [t("m_off"), "off"]
+        : mine.length ? [t("m_kurag", mine.map(l => l.job).join(", ")), "on"]
         : other.length ? [t("m_other", other.map(l => l.job).join(", ")), "busy"]
-        : m.holds.length ? [t("m_hold", m.holds.map(h => h.job + (h.note ? `（${h.note}）` : "")).join(", ")), "busy"]
+        : holds.length ? [t("m_hold", holds.map(h => h.job + (h.note ? `（${h.note}）` : "")).join(", ")), "busy"]
         : usable.length ? [t("m_free"), "free"] : [t("m_notNow"), "busy"];
       return html`<div class="mcard">
-        <div class="mhead"><b>${m.name}</b> <span class=${"chip m-" + cls}>${word}</span></div>
+        <div class="mhead"><label class="switch" title=${t(m.off ? "m_turnOn" : "m_turnOff", d.jobs.join(", "))}>
+          <input type="checkbox" role="switch" aria-label=${t("m_use", m.name)} checked=${!m.off} onChange=${() => turn(m)} /><span class="slider"></span></label> <b>${m.name}</b> <span class=${"chip m-" + cls}>${word}</span></div>
+        ${m.off ? html`<div class="small muted">${[m.off.by, when(Date.parse(m.off.at) / 1000), m.off.note].filter(Boolean).join(" · ")}</div>` : null}
         ${m.kurag.map(j => html`<div class="small">${t("m_job", j.id, j.kind, j.namespace || j.source || "")}</div>`)}
         ${mine.map(l => html`<div class="small">${l.job} · ${t("m_until", when(l.until))}
           <button class="small" title=${t("m_giveHelp")} onClick=${() => give(l.id)}>${t("m_give")}</button></div>`)}

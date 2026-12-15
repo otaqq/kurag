@@ -80,6 +80,8 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             .route("/ui/unused", get(crate::http::unused))
             .route("/ui/machines", get(machines))
             .route("/ui/machines/leases/{id}", axum::routing::delete(release))
+            .route("/ui/machines/{name}/off", axum::routing::post(turn_off))
+            .route("/ui/machines/{name}/on", axum::routing::post(turn_on))
             .route("/ui/freshness", get(crate::http::freshness))
             .route_layer(middleware::from_fn_with_state(app, login)),
     )
@@ -569,8 +571,8 @@ async fn machines(State(app): S) -> Result<Json<Value>, ApiError> {
     }))
 }
 
-/// Give back one of kurag's leases from the home page.
-async fn release(State(app): S, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+/// The tasukeai the home page shows; 404 without one.
+async fn scheduler(app: &Arc<App>) -> Result<crate::machines::Tasukeai, ApiError> {
     let reported = {
         let app = app.clone();
         blocking(move || {
@@ -580,11 +582,40 @@ async fn release(State(app): S, Path(id): Path<String>) -> Result<Json<Value>, A
         })
         .await?
     };
-    let Some(t) = crate::machines::Tasukeai::from(&app.cfg, &reported) else {
-        return Err(ApiError::Status(StatusCode::NOT_FOUND, "no tasukeai".into()));
-    };
-    t.release(&id)
+    crate::machines::Tasukeai::from(&app.cfg, &reported)
+        .ok_or_else(|| ApiError::Status(StatusCode::NOT_FOUND, "no tasukeai".into()))
+}
+
+/// Give back one of kurag's leases from the home page.
+async fn release(State(app): S, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+    scheduler(&app)
+        .await?
+        .release(&id)
         .await
         .map_err(|e| ApiError::Status(StatusCode::CONFLICT, e))?;
     Ok(Json(json!({"released": id})))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct OffBody {
+    #[serde(default)]
+    note: String,
+}
+
+/// Turn a machine off for kurag's jobs from the home page, as the login's user (machines.rs).
+async fn turn_off(
+    State(app): S,
+    Path(name): Path<String>,
+    body: Option<Json<OffBody>>,
+) -> Result<Json<Value>, ApiError> {
+    let note = body.map(|Json(b)| b.note).unwrap_or_default();
+    let t = scheduler(&app).await?;
+    let v = t.turn_off(&name, &app.cfg.ui_user, &note).await;
+    v.map(Json).map_err(|e| ApiError::Status(StatusCode::BAD_GATEWAY, e))
+}
+
+async fn turn_on(State(app): S, Path(name): Path<String>) -> Result<Json<Value>, ApiError> {
+    let v = scheduler(&app).await?.turn_on(&name).await;
+    v.map(Json).map_err(|e| ApiError::Status(StatusCode::BAD_GATEWAY, e))
 }
