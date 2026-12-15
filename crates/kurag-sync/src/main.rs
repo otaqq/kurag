@@ -17,7 +17,7 @@
 //!
 //! Config: `[rag] url`, `api_key_env` (default RAG_API_KEY); `[text] intro`, `source`; `walls`; `[kinds.<kind>]`
 //! and `[[source]]` (sync.rs); `[extract] model`, `api_base` (a string or a list), `api_key_env`, `json_mode`,
-//! `parallel`, `minutes`. Options win over the config. `--data` holds state and cache (default
+//! `reasoning_effort`, `parallel`, `minutes`. Options win over the config. `--data` holds state and cache (default
 //! $XDG_STATE_HOME/kurag-sync or ~/.local/state/kurag-sync); extraction keeps no state of its own.
 
 mod asks;
@@ -508,6 +508,7 @@ fn run_extract(a: &Args) -> Result<i32, String> {
         .or_else(|| config::string(x, "json_mode"))
         .unwrap_or_else(|| "schema".into());
     let mode = JsonMode::parse(&mode_name).ok_or("json_mode is one of schema, object, none")?;
+    let reasoning = config::string(x, "reasoning_effort");
     let from_cfg: Vec<String> = match x.and_then(|t| t.get("api_base")) {
         Some(toml::Value::String(s)) => vec![s.clone()],
         Some(toml::Value::Array(v)) => v.iter().filter_map(|b| b.as_str().map(str::to_string)).collect(),
@@ -552,7 +553,8 @@ fn run_extract(a: &Args) -> Result<i32, String> {
         .minutes
         .or_else(|| int("minutes"))
         .map(|m| std::time::Instant::now() + std::time::Duration::from_secs_f64(m * 60.0));
-    let make = |base: &str| -> Arc<dyn Model> { Arc::new(Llm::new(base, &model, &key, mode)) };
+    let make =
+        |base: &str| -> Arc<dyn Model> { Arc::new(Llm::new(base, &model, &key, mode).reasoning(reasoning.clone())) };
     let mut code = 0;
     for ns in &namespaces {
         let left = deadline.map(|d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64() / 60.0);

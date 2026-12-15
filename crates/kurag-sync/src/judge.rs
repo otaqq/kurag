@@ -60,6 +60,7 @@ pub struct LlmJudge {
     genres: String,
     model: String,
     key: String,
+    reasoning: Option<String>,
     bases: Vec<String>,
     lease_cfg: RefCell<Option<lease::LeaseCfg>>,
     leases: RefCell<Option<lease::Leases>>,
@@ -68,7 +69,7 @@ pub struct LlmJudge {
 
 impl LlmJudge {
     /// From `[source.papers.judge]` (genres: the file of genres and weights; model: else `[extract] model`) and
-    /// `[extract]` (api_key_env, api_base, lease).
+    /// `[extract]` (api_key_env, reasoning_effort, api_base, lease).
     pub fn from(t: &Table, extract: Option<&Table>, env: &HashMap<String, String>) -> Result<LlmJudge, String> {
         let path = t
             .get("genres")
@@ -90,6 +91,7 @@ impl LlmJudge {
         let key = get("api_key_env")
             .and_then(|k| env.get(&k).cloned())
             .unwrap_or_default();
+        let reasoning = get("reasoning_effort");
         let bases: Vec<String> = match extract.and_then(|x| x.get("api_base")) {
             Some(toml::Value::String(s)) => vec![s.clone()],
             Some(toml::Value::Array(a)) => a.iter().filter_map(|b| b.as_str().map(String::from)).collect(),
@@ -110,6 +112,7 @@ impl LlmJudge {
             genres,
             model,
             key,
+            reasoning,
             bases,
             lease_cfg: RefCell::new(lease_cfg),
             leases: RefCell::new(None),
@@ -130,7 +133,8 @@ impl LlmJudge {
         } else {
             self.bases.first().cloned().ok_or("no api_base")?
         };
-        *self.llm.borrow_mut() = Some(Llm::new(&base, &self.model, &self.key, JsonMode::Object));
+        *self.llm.borrow_mut() =
+            Some(Llm::new(&base, &self.model, &self.key, JsonMode::Object).reasoning(self.reasoning.clone()));
         Ok(())
     }
 }

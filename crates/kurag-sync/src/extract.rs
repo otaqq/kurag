@@ -131,6 +131,8 @@ pub struct Llm {
     model: String,
     api_key: String,
     json_mode: JsonMode,
+    /// `reasoning_effort` of the request; None: not sent
+    reasoning: Option<String>,
     http: reqwest::blocking::Client,
 }
 
@@ -145,8 +147,15 @@ impl Llm {
             model: model.to_string(),
             api_key: api_key.to_string(),
             json_mode,
+            reasoning: None,
             http,
         }
+    }
+
+    /// Sends `reasoning_effort` (`none`, `low`, ...) with every request.
+    pub fn reasoning(mut self, effort: Option<String>) -> Llm {
+        self.reasoning = effort;
+        self
     }
 
     pub fn body(&self, system: &str, user: &str) -> Value {
@@ -159,6 +168,9 @@ impl Llm {
             }
             JsonMode::Object => body["response_format"] = json!({"type": "json_object"}),
             JsonMode::None => {}
+        }
+        if let Some(r) = &self.reasoning {
+            body["reasoning_effort"] = json!(r);
         }
         body
     }
@@ -744,6 +756,9 @@ mod tests {
                 .get("response_format")
                 .is_none()
         );
+        assert!(llm.body("s", "u").get("reasoning_effort").is_none()); // a model without it may refuse it
+        let llm = llm.reasoning(Some("none".into()));
+        assert_eq!(llm.body("s", "u")["reasoning_effort"], "none");
         assert_eq!(JsonMode::parse("bad"), None);
     }
 

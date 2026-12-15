@@ -518,10 +518,11 @@ below it with an error rather than guessing. `kurag-sync shelves` shows the resu
 
 ```toml
 [extract]
-model = "gemma3:12b"
+model = "gemma4:12b-it-qat"
 api_base = ["http://gpu1:11434/v1", "http://gpu2:11434/v1"]   # one per machine; list one twice for twice the requests
 api_key_env = "LLM_API_KEY"         # if the API needs a key
 json_mode = "schema"                # schema (default), object, or none
+reasoning_effort = "none"           # sent as it is, for a model that thinks first (absent: not sent); the judge too
 parallel = 1                        # requests at a time per API base
 minutes = 50                        # stop after this long (all namespaces together); the rest goes on next time
 namespaces = ["it.docs", "academic.ml"]   # extract --namespace absent: these, in this order
@@ -540,7 +541,10 @@ per line, `#` comments), so a caller can take machines out of a running extracti
 cut at 6,000 characters; an answer may hold at most 15 entities and 20 relations; a request waits up to 300 s and is
 retried after 15 and 60 s when the API cannot be reached or answers 5xx. When the server stopped a model that
 repeated itself (Ollama: "token repeat limit reached"; seen on the index page of a book, a bare list of terms), the
-chunk is asked once more at temperature 0.7: at 0 the same text repeats again, in every run. A chunk counts as done once its result is on the server, so a stopped run goes on where it
+chunk is asked once more at temperature 0.7: at 0 the same text repeats again, in every run. A
+model that thinks before it answers needs `reasoning_effort = "none"`: gemma4:12b-it-qat did not finish one chunk in
+300 s without it. Measured with it on 7 chunks on a 16 GB Apple silicon machine (2026-12): 65 s per chunk against 73 s
+for gemma3:12b, 71 relations each, of which 4 against 19 named something not in the answer's entities. A chunk counts as done once its result is on the server, so a stopped run goes on where it
 left off.
 
 Model servers, in this order: `--api-base` or `--api-bases-file`; else `[extract.lease]`: `POST /spread` takes up to

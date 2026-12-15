@@ -109,7 +109,7 @@ prefer = ["epub", "pdf"]
 kurag-sync --config sources.toml --data ./state run --dry-run   # what would be sent
 kurag-sync --config sources.toml --data ./state run             # send what changed
 kurag-sync --config sources.toml --data ./state run --due       # only sources whose schedule has come (cron)
-kurag-sync --config sources.toml extract --namespace team.docs --model gemma3:12b --api-base http://llm.example/v1
+kurag-sync --config sources.toml extract --namespace team.docs --model gemma4:12b-it-qat --api-base http://llm.example/v1
 ```
 
 ## Documentation
