@@ -383,7 +383,7 @@ fn work_once(a: &Args, extracting: &mut Option<std::thread::JoinHandle<i32>>) ->
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
-    let due = sync::due(&sources, &paths, now);
+    let mut due = sync::due(&sources, &paths, now);
     if extracting.as_ref().is_some_and(|t| t.is_finished()) {
         let code = extracting.take().map(|t| t.join().unwrap_or(2)).unwrap_or(0);
         log(&format!("work: extraction ended ({code})"));
@@ -397,10 +397,24 @@ fn work_once(a: &Args, extracting: &mut Option<std::thread::JoinHandle<i32>>) ->
         r.minutes = minutes.or(r.minutes);
         std::thread::spawn(move || extract_command(r))
     };
+    let mut early = false;
     if extracting.is_none()
         && let Some(t) = extract_table
         && sync::table_due(t, EXTRACT_RUN, &paths, now)
     {
+        // sources with a judge first: it needs one of the machines that the extraction is about to lease for its
+        // whole `minutes`, and a judge without a machine waits for the source's next time (a day)
+        for name in sync::judged(&sources, &due) {
+            log(&format!(
+                "work: {name} before the extraction: its judge needs a machine too"
+            ));
+            let mut r = a.clone();
+            r.source = Some(name.clone());
+            r.by = Some("schedule".into());
+            sync_command("run", r);
+            due.retain(|d| *d != name);
+            early = true;
+        }
         log("work: extraction due");
         *extracting = Some(start_extraction("schedule", None));
     }
@@ -414,7 +428,7 @@ fn work_once(a: &Args, extracting: &mut Option<std::thread::JoinHandle<i32>>) ->
         rag.report_schedule(&body).map_err(fail)
     };
     report(now)?;
-    let ran = !due.is_empty() || !requests.is_empty();
+    let ran = early || !due.is_empty() || !requests.is_empty();
     // an extraction asked for starts first: it goes beside the syncs, which may take long
     let (extractions, requests): (Vec<_>, Vec<_>) = requests.into_iter().partition(|q| q["source"] == EXTRACT_RUN);
     for q in extractions {

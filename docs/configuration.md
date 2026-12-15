@@ -399,7 +399,7 @@ robots.txt asks 15 seconds between requests, which is obeyed. With `[source.pape
 title and abstract with the genres file, answers a genre, its weight, a score from 1 to 10 and a reason, and a paper
 with at least the judge's `take` is fetched like the others, with `judge_score` and `judge_genre` in its front
 matter. Decisions are kept in `cache/web/<name>/judged.json`, so a paper is judged once; no free machine leaves the
-rest for the next run. On a 4 GB GPU with gemma3:12b mostly on the CPU a judgement took about a minute. Measured on 30 days (936 papers, 2026-12): 39 papers a
+rest for the next run (a source with a judge goes before an extraction due at the same time). On a 4 GB GPU with gemma3:12b mostly on the CPU a judgement took about a minute. Measured on 30 days (936 papers, 2026-12): 39 papers a
 day (median), upvotes median 11, 9.7 papers a day with 20 or more, 2.8 with 50 or more; an HTML paper is about
 100,000 characters and 20 headings.
 
@@ -554,7 +554,9 @@ owner came back, it got hot, a hold: no new chunk goes there, the running one fi
 back at the end, also on errors; when every machine is taken back the extraction stops; else `api_base`. Without
 `--namespace` the extraction goes through `namespaces` in order within `minutes`. With `cron` or `every` in
 `[extract]`, `kurag-sync work` runs the extraction on that schedule beside the syncs (one at a time, started by
-`schedule`; its last start is `@extract` in `state/runs.json`); the jobs page shows that schedule, its last and next
+`schedule`; its last start is `@extract` in `state/runs.json`). Sources with a judge (`[source.papers.judge]`) that are
+due at the same time run before it, as the extraction may hold the only free machine for its whole `minutes` while the
+judge needs one for a few. The jobs page shows that schedule, its last and next
 run, and "Extract now" (or `POST /extract/run`) asks for one run. HTTPS servers are trusted as the system trusts them
 (its CA bundle), so a private CA works once the system has it.
 

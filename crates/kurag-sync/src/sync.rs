@@ -1477,6 +1477,17 @@ pub fn due(src_cfg: &Sources, paths: &Paths, now_s: f64) -> Vec<String> {
     names
 }
 
+/// Those of `names` whose papers go to an LLM judge (`[source.papers.judge]`): they need a machine of the extraction's
+/// job, for a few minutes.
+pub fn judged(src_cfg: &Sources, names: &[String]) -> Vec<String> {
+    let has = |t: &&Table| t.get("papers").and_then(|p| p.get("judge")).is_some();
+    let judged = src_cfg.list().into_iter().filter(has);
+    judged
+        .filter_map(|t| s(t, "name").map(String::from))
+        .filter(|n| names.contains(n))
+        .collect()
+}
+
 /// Whether a job with its own schedule (cron / every / at in table t, e.g. `[extract]`) is due; its last run is
 /// kept in runs.json under `name` (mark_runs).
 pub fn table_due(t: &Table, name: &str, paths: &Paths, now_s: f64) -> bool {
@@ -1653,6 +1664,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn sources_with_a_judge_are_told_apart() {
+        let cfg: Table = toml::from_str(
+            "[[source]]\nname = \"a\"\ntype = \"web\"\n[source.papers]\ntake = 50\n[source.papers.judge]\ngenres = \"g.md\"\n\
+             [[source]]\nname = \"b\"\ntype = \"web\"\n[source.papers]\ntake = 50\n\
+             [[source]]\nname = \"c\"\ntype = \"git\"\n",
+        )
+        .unwrap();
+        let src = Sources::new(cfg).unwrap();
+        let names = |l: &[&str]| l.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(judged(&src, &names(&["c", "b", "a"])), names(&["a"]));
+        assert!(judged(&src, &names(&["b", "c"])).is_empty()); // not due: not run
     }
 
     #[test]
