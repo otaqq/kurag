@@ -548,7 +548,8 @@ owner came back, it got hot, a hold: no new chunk goes there, the running one fi
 back at the end, also on errors; when every machine is taken back the extraction stops; else `api_base`. Without
 `--namespace` the extraction goes through `namespaces` in order within `minutes`. With `cron` or `every` in
 `[extract]`, `kurag-sync work` runs the extraction on that schedule beside the syncs (one at a time, started by
-`schedule`; its last start is `@extract` in `state/runs.json`). HTTPS servers are trusted as the system trusts them
+`schedule`; its last start is `@extract` in `state/runs.json`); the jobs page shows that schedule, its last and next
+run, and "Extract now" (or `POST /extract/run`) asks for one run. HTTPS servers are trusted as the system trusts them
 (its CA bundle), so a private CA works once the system has it.
 
 ### State and caches (`--data`)

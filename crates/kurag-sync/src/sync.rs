@@ -1487,8 +1487,46 @@ pub fn table_due(t: &Table, name: &str, paths: &Paths, now_s: f64) -> bool {
     is_due(&schedule_of(t, None), last, now_s)
 }
 
-/// Per source, when it last ran and when it is due next (checked hour by hour, up to 400 days ahead; null: no
-/// schedule, or turned off): `{name: {"last", "next"}}`, for the screen.
+/// When a schedule is due next: now_s when it is due now, else the first hour it will be (checked hour by hour, up
+/// to 400 days ahead); None without a schedule.
+fn next_due(sched: &Table, last: f64, now_s: f64) -> Option<f64> {
+    if sched.is_empty() {
+        return None;
+    }
+    if is_due(sched, last, now_s) {
+        return Some(now_s);
+    }
+    // the start of each coming hour (an every source: from its interval on), the first that is due
+    let hour = (now_s / 3600.0).floor() * 3600.0;
+    (1..=400 * 24)
+        .map(|h| hour + h as f64 * 3600.0)
+        .find(|t| is_due(sched, last, *t + 59.0 * 60.0))
+        .map(|t| match sched.get("every").and_then(Toml::as_str).and_then(interval) {
+            Some(iv) if sched.get("at").is_none() => (last + iv - 600.0).max(now_s),
+            _ => t,
+        })
+}
+
+/// The same for a job with its own schedule (`[extract]`), with what the screen shows of it: `{"cron", "every",
+/// "at", "minutes", "namespaces"}` as the file has them, and "last" and "next".
+pub fn table_schedule(t: &Table, name: &str, paths: &Paths, now_s: f64) -> Value {
+    let last = load_json(&paths.runs_file())
+        .get(name)
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let mut out = Map::new();
+    for k in ["cron", "every", "at", "minutes", "namespaces"] {
+        if let Some(v) = t.get(k) {
+            out.insert(k.into(), json!(v));
+        }
+    }
+    out.insert("last".into(), json!((last > 0.0).then_some(last)));
+    out.insert("next".into(), json!(next_due(&schedule_of(t, None), last, now_s)));
+    Value::Object(out)
+}
+
+/// Per source, when it last ran and when it is due next (null: no schedule, or turned off):
+/// `{name: {"last", "next"}}`, for the screen.
 pub fn schedule(src_cfg: &Sources, paths: &Paths, now_s: f64) -> Value {
     let runs = load_json(&paths.runs_file());
     let kinds = crate::config::table(&src_cfg.cfg, "kinds");
@@ -1499,22 +1537,7 @@ pub fn schedule(src_cfg: &Sources, paths: &Paths, now_s: f64) -> Value {
         }
         let name = s(src, "name").unwrap_or("").to_string();
         let last = runs.get(&name).and_then(Value::as_f64).unwrap_or(0.0);
-        let sched = schedule_of(src, kinds);
-        let next = if sched.is_empty() {
-            None
-        } else if is_due(&sched, last, now_s) {
-            Some(now_s)
-        } else {
-            // the start of each coming hour (an every source: from its interval on), the first that is due
-            let hour = (now_s / 3600.0).floor() * 3600.0;
-            (1..=400 * 24)
-                .map(|h| hour + h as f64 * 3600.0)
-                .find(|t| is_due(&sched, last, *t + 59.0 * 60.0))
-                .map(|t| match sched.get("every").and_then(Toml::as_str).and_then(interval) {
-                    Some(iv) if sched.get("at").is_none() => (last + iv - 600.0).max(now_s),
-                    _ => t,
-                })
-        };
+        let next = next_due(&schedule_of(src, kinds), last, now_s);
         out.insert(name, json!({"last": (last > 0.0).then_some(last), "next": next}));
     }
     for name in &src_cfg.disabled {
@@ -1781,6 +1804,20 @@ mod tests {
         assert!(is_due(&cron, 0.0, next + 60.0));
         assert!(v["b"]["next"].is_null()); // no schedule
         assert_eq!(v["c"]["off"], true);
+        // the extraction's own table: its last run moves the next one to the day after
+        let x: Table = "cron = \"0 3 * * *\"\nminutes = 50\nnamespaces = [\"docs\"]\nmodel = \"m\""
+            .parse()
+            .unwrap();
+        let v = table_schedule(&x, "@extract", &paths, now_s);
+        assert!(v["last"].is_null() && v["next"].as_f64() == Some(next));
+        assert_eq!((&v["minutes"], &v["namespaces"][0]), (&json!(50), &json!("docs")));
+        assert!(v.get("model").is_none());
+        mark_runs(&paths, &["@extract".into()], next + 60.0);
+        let v = table_schedule(&x, "@extract", &paths, next + 120.0);
+        assert_eq!(v["last"], next + 60.0);
+        assert!(v["next"].as_f64().unwrap() > next + 22.0 * 3600.0);
+        let x: Table = "namespaces = [\"docs\"]".parse().unwrap();
+        assert!(table_schedule(&x, "@extract", &paths, now_s)["next"].is_null());
         std::fs::remove_dir_all(&d).ok();
     }
 

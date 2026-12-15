@@ -29,6 +29,7 @@ the header
 | `GET /jobs` | running jobs and the newest ended ones, with rate and expected end |
 | `GET /freshness` | per namespace: files, when last checked and read, the dates of its files |
 | `POST /sources/<name>/run` | queue one run of a source now (taken by `kurag-sync work`) |
+| `POST /extract/run` | run the knowledge-graph extraction once, now |
 | `POST /work/take` | `kurag-sync work` takes the queued runs |
 | `PUT /schedule`, `GET /schedule` | `kurag-sync work` reports each source's last and next run; read them |
 | `POST /asks/take`, `PUT /asks/<id>` | `kurag-sync work` takes the screen's asks (look at a URL, preview a draft source) and answers them |
@@ -302,11 +303,16 @@ runs asked for and what `kurag-sync work` last reported.
 screen has). A run already waiting for that source is not doubled. Answer: `{"queued": true}`.
 
 `POST /work/take` (`kurag-sync work`, every minute): `{"requests": [{"source", "by", "minutes", "at"}]}`, the waiting
-runs, now taken. `by` is `api`, `screen` or `hook`.
+runs, now taken. `by` is `api`, `screen` or `hook`; the source `@extract` is the extraction.
+
+`POST /extract/run`, the same body and answer: queue one run of the knowledge-graph extraction (404 when the sources
+file has no `[extract]`, or `kurag-sync work` has never reported one). Asked while one is running, it is dropped.
 
 `PUT /schedule` (`kurag-sync work`, every minute): `{"machine": "host", "sources": {"docs": {"last": 1796784000.0,
-"next": 1796787600.0}, "off": {"last": null, "next": null, "off": true}}}`. `GET /schedule`: `{"worker": {"machine",
-"at", "alive"} | null, "sources": {name: {"last", "next", "queued"}}}`; the worker is alive while it reported in the
+"next": 1796787600.0}, "off": {"last": null, "next": null, "off": true}}, "extract": {"cron": "0 3 * * *", "minutes": 50,
+"namespaces": ["docs"], "last": null, "next": 1796839200.0}}` (`extract` only when the sources file has `[extract]`;
+`cron`, `every` and `at` as the file has them). `GET /schedule`: `{"worker": {"machine",
+"at", "alive"} | null, "sources": {name: {"last", "next", "queued"}}, "extract": {..., "queued"} | null}`; the worker is alive while it reported in the
 last 3 minutes. `GET /sources` gives each source's `schedule` and the `worker` too.
 
 `POST /hooks/forgejo`, no API key: a push webhook of Forgejo, Gitea or GitHub, its body signed with `HOOK_SECRET`

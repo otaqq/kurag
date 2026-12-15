@@ -397,7 +397,7 @@ sequenceDiagram
   W->>K: PUT /sources (file) -> the screen's changes
   W->>W: due? (cron / every / at, runs.json)
   W->>K: POST /work/take -> queued runs
-  W->>K: PUT /schedule (last, next per source; alive)
+  W->>K: PUT /schedule (last, next per source and of the extraction; alive)
   W->>K: jobs and file reports of each run (by schedule / screen / api / hook)
 ```
 

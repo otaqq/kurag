@@ -357,7 +357,7 @@ fn work_command(a: Args) -> i32 {
     }
 }
 
-/// The key of the extraction's last run in runs.json
+/// The extraction: the key of its last run in runs.json, and its name in the requests waiting on the server
 const EXTRACT_RUN: &str = "@extract";
 
 fn work_once(a: &Args, extracting: &mut Option<std::thread::JoinHandle<i32>>) -> Result<(), String> {
@@ -388,29 +388,44 @@ fn work_once(a: &Args, extracting: &mut Option<std::thread::JoinHandle<i32>>) ->
         let code = extracting.take().map(|t| t.join().unwrap_or(2)).unwrap_or(0);
         log(&format!("work: extraction ended ({code})"));
     }
-    let extract_sched =
-        config::table(&sources.cfg, "extract").filter(|t| ["cron", "every"].iter().any(|k| t.contains_key(*k)));
-    if extracting.is_none()
-        && let Some(t) = extract_sched
-        && sync::table_due(t, EXTRACT_RUN, &paths, now)
-    {
+    let extract_table = config::table(&sources.cfg, "extract");
+    let start_extraction = |by: &str, minutes: Option<f64>| {
         // marked at the start, as runs are: a cron hour is taken once, also when the extraction fails
         sync::mark_runs(&paths, &[EXTRACT_RUN.to_string()], now);
         let mut r = a.clone();
-        r.by = Some("schedule".into());
+        r.by = Some(by.into());
+        r.minutes = minutes.or(r.minutes);
+        std::thread::spawn(move || extract_command(r))
+    };
+    if extracting.is_none()
+        && let Some(t) = extract_table
+        && sync::table_due(t, EXTRACT_RUN, &paths, now)
+    {
         log("work: extraction due");
-        *extracting = Some(std::thread::spawn(move || extract_command(r)));
+        *extracting = Some(start_extraction("schedule", None));
     }
     let requests = rag.take_work().map_err(fail)?;
     let machine = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let report = |at: f64| {
-        rag.report_schedule(
-            &serde_json::json!({"machine": machine.trim(), "sources": sync::schedule(&sources, &paths, at)}),
-        )
-        .map_err(fail)
+        let mut body = serde_json::json!({"machine": machine.trim(), "sources": sync::schedule(&sources, &paths, at)});
+        if let Some(t) = extract_table {
+            body["extract"] = sync::table_schedule(t, EXTRACT_RUN, &paths, at);
+        }
+        rag.report_schedule(&body).map_err(fail)
     };
     report(now)?;
     let ran = !due.is_empty() || !requests.is_empty();
+    // an extraction asked for starts first: it goes beside the syncs, which may take long
+    let (extractions, requests): (Vec<_>, Vec<_>) = requests.into_iter().partition(|q| q["source"] == EXTRACT_RUN);
+    for q in extractions {
+        let by = q["by"].as_str().unwrap_or("?");
+        if extracting.is_some() {
+            log(&format!("work: extraction asked by {by}, but one is running already"));
+            continue;
+        }
+        log(&format!("work: extraction, asked by {by}"));
+        *extracting = Some(start_extraction(by, q["minutes"].as_f64()));
+    }
     if !due.is_empty() {
         let mut r = a.clone();
         r.due = true;

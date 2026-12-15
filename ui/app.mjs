@@ -146,6 +146,9 @@ const MSG = {
     runNow: "Run now", runMinutes: "minutes at most (empty: the source's own limit)", runQueued: "Queued: kurag-sync work takes it within a minute.",
     runHelp: "Runs this source once, now (kurag-sync work takes it within a minute and reports it as a job, started by screen).",
     jobsHelp: "Jobs report to the server as they go (kurag-sync run and extract); the expected end comes from the rate of the last reports. Updated every 5 seconds.",
+    xSched: "Knowledge-graph extraction: the schedule",
+    xHelp: "Set in [extract] of the sources file. Last run is when it last started: with no free machine it ends at once, without a job below. The schedules of the sources are on the Sources page.",
+    xMinutes: "Minutes at most", xRun: "Extract now", xRunning: "running",
   },
   ja: {
     g_find: "探す", g_knowledge: "知識", g_run: "動かす",
@@ -280,6 +283,9 @@ const MSG = {
     runNow: "今すぐ取り込む", runMinutes: "最大の分（空: 情報源の上限のまま）", runQueued: "待ちに入れました。kurag-sync work が 1 分以内に取ります。",
     runHelp: "この情報源を 1 回だけ、今取り込みます（kurag-sync work が 1 分以内に取り、仕事として出します。誰が = screen）。",
     jobsHelp: "仕事は進みながらサーバーに報告します（kurag-sync の run と extract）。終わる見込みは、最近の報告の速さから出します。5 秒ごとに更新。",
+    xSched: "ナレッジグラフ抽出の予定",
+    xHelp: "情報源のファイルの [extract] で決めます。前回 = 最後に始めた時刻です。空いたマシンが無いとすぐ終わり、下の仕事には出ません。情報源ごとの予定は「情報源」のページにあります。",
+    xMinutes: "最大の分", xRun: "今すぐ抽出", xRunning: "実行中",
   },
 };
 
@@ -376,6 +382,32 @@ function JobTables({ jobs, walls, src, recentMax }) {
           ${fmt(j.done)}${j.total !== null ? ` / ${fmt(j.total)}` : ""} ${j.unit || ""}${j.failed ? html` <span class="warn">${t("failedN", j.failed)}</span>` : null}
           ${j.message ? html`<div class="small muted">${j.message}</div>` : null}</td></tr>`)}</tbody>
     </table></div>`}`;
+}
+
+// The extraction's schedule (its runs are jobs like any other); read again with the jobs
+function ExtractSchedule({ jobs, walls }) {
+  const [v, setV] = useState(null), [mins, setMins] = useState(""), [err, setErr] = useState(null);
+  useEffect(() => { get("ui/schedule").then(setV, () => {}); }, [jobs]);
+  const x = v && v.extract;
+  if (!x) return null;
+  const spaces = (x.namespaces || []).filter(n => inScope(wallOf(n, walls)));
+  const running = !!jobs && jobs.running.some(j => j.kind === "extract" && !j.silent);
+  const run = (e) => {
+    e.preventDefault();
+    send("POST", "ui/extract/run", mins ? { minutes: parseFloat(mins) } : {}).then(r => { setV(r); setErr(null); }, r => setErr(r.message));
+  };
+  return html`<h2>${t("xSched")}</h2><p class="help">${t("xHelp")}</p>
+    ${v.worker && v.worker.alive ? null : html`<${Worker} w=${v.worker} />`}
+    <div class="scroll"><table>
+      <thead><tr><th>${t("colNamespace")}</th><th>${t("colSchedule")}</th><th class="num">${t("xMinutes")}</th><th>${t("colLast")}</th><th>${t("colNext")}</th></tr></thead>
+      <tbody><tr><td class="wrap">${spaces.map(n => html`<div>${n}</div>`)}</td><td>${schedule(x) || t("noSched")}</td><td class="num">${x.minutes ?? "—"}</td>
+        <td>${when(x.last)}${running ? html` <span class="chip on">${t("xRunning")}</span>` : null}</td>
+        <td>${nextText(x)}${x.queued ? html` <span class="chip on">${t("queuedN", x.queued)}</span>` : null}</td></tr></tbody></table></div>
+    <form class="row-form" onSubmit=${run}>
+      <input type="number" min="1" step="1" placeholder=${t("xMinutes")} value=${mins} onInput=${e => setMins(e.target.value)} style="width:10em" />
+      <button disabled=${running || !!x.queued}>${t("xRun")}</button>${x.queued ? html`<span class="muted">${t("runQueued")}</span>` : null}
+      ${err ? html`<span class="warn">${err}</span>` : null}
+    </form>`;
 }
 
 function Freshness({ ns, walls }) {
@@ -1100,7 +1132,7 @@ function App() {
   if (!s.ns || !s.src) body = html`<p class="muted">${t("loading")}</p>`;
   else if (r.name === "graph") body = html`<${Graph} id=${r.id} walls=${walls} />`;
   else if (r.name === "home") body = html`<${Home} ns=${ns} jobs=${jobs} walls=${walls} src=${s.src} />`;
-  else if (r.name === "jobs") body = html`<p class="help">${t("jobsHelp")}</p><${JobTables} jobs=${jobs} walls=${walls} src=${s.src} recentMax=${200} />`;
+  else if (r.name === "jobs") body = html`<p class="help">${t("jobsHelp")}</p><${ExtractSchedule} jobs=${jobs} walls=${walls} /><${JobTables} jobs=${jobs} walls=${walls} src=${s.src} recentMax=${200} />`;
   else if (r.name === "namespaces") body = html`<${Namespaces} ns=${ns} />`;
   else if (r.name === "addsrc") body = html`<${AddSource} key=${r.id} kind=${r.id} src=${s.src} ns=${ns} onSrc=${setSrc} />`;
   else if (r.name === "roots") body = html`<${Roots} src=${s.src} onSrc=${setSrc} />`;

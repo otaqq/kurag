@@ -7,7 +7,7 @@
 //!   `work` takes them (`POST /asks/take`, which waits for one) and answers (`PUT /asks/<id>`); the screen reads the
 //!   answer (`GET /ui/asks/<id>`);
 //! - the schedule as `work` last reported it (`PUT /schedule`): per source the last and the next run, and when the
-//!   worker last spoke (it is alive while it reports, every minute).
+//!   worker last spoke (it is alive while it reports, every minute); the same for the knowledge-graph extraction.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -18,6 +18,8 @@ use sha2::{Digest, Sha256};
 
 use crate::sources::DB;
 
+/// The knowledge-graph extraction among the run requests (no source: their names have no @)
+pub const EXTRACT: &str = "@extract";
 /// A worker that has not reported for this long is shown as not running
 const ALIVE: f64 = 180.0;
 /// What can be asked of kurag-sync from the screen
@@ -178,7 +180,7 @@ impl Schedule {
         }))
     }
 
-    /// The worker's report: `{"machine", "sources": {name: {"last", "next"}}}`.
+    /// The worker's report: `{"machine", "sources": {name: {"last", "next"}}, "extract": {"cron", ..., "last", "next"}}`.
     pub fn set(&self, body: &Value) -> Result<(), String> {
         if !body.get("sources").is_some_and(Value::is_object) {
             return Err("sources must be an object of {last, next} by name".into());
@@ -195,7 +197,8 @@ impl Schedule {
         Ok(())
     }
 
-    /// `{"worker": {"machine", "at", "alive"} | null, "sources": {name: {"last", "next", "queued"}}}`
+    /// `{"worker": {"machine", "at", "alive"} | null, "sources": {name: {"last", "next", "queued"}},
+    /// "extract": {"cron", "every", "at", "minutes", "namespaces", "last", "next", "queued"} | null}`
     pub fn view(&self) -> rusqlite::Result<Value> {
         let db = self.db.lock().unwrap();
         let row: Option<(String, f64)> = db
@@ -203,26 +206,33 @@ impl Schedule {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
-        let (mut sources, worker) = match row {
+        let (mut sources, mut extract, worker) = match row {
             Some((body, at)) => {
                 let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
                 (
                     v.get("sources").cloned().unwrap_or(json!({})),
+                    v.get("extract").cloned().unwrap_or(Value::Null),
                     json!({"machine": v.get("machine"), "at": at, "alive": now() - at < ALIVE}),
                 )
             }
-            None => (json!({}), Value::Null),
+            None => (json!({}), Value::Null, Value::Null),
         };
         let mut stmt =
             db.prepare("SELECT source, count(*) FROM run_requests WHERE taken_at IS NULL GROUP BY source")?;
         for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
             let (src, n) = row?;
+            if src == EXTRACT {
+                if extract.is_object() {
+                    extract["queued"] = json!(n);
+                }
+                continue;
+            }
             if !sources.get(&src).is_some_and(Value::is_object) {
                 sources[&src] = json!({});
             }
             sources[&src]["queued"] = json!(n);
         }
-        Ok(json!({"worker": worker, "sources": sources}))
+        Ok(json!({"worker": worker, "sources": sources, "extract": extract}))
     }
 }
 
@@ -278,6 +288,17 @@ mod tests {
         let v = s.view().unwrap();
         assert_eq!(v["worker"]["alive"], true);
         assert_eq!(v["sources"]["docs"]["next"], 2.0);
+        assert!(v["extract"].is_null()); // no [extract] in the sources file
+        s.set(&json!({"sources": {}, "extract": {"cron": "0 3 * * *", "last": null, "next": 5.0}}))
+            .unwrap();
+        s.request(EXTRACT, "screen", None).unwrap();
+        let v = s.view().unwrap();
+        assert_eq!(
+            (&v["extract"]["next"], &v["extract"]["queued"]),
+            (&json!(5.0), &json!(1))
+        );
+        assert!(v["sources"].get(EXTRACT).is_none());
+        assert_eq!(s.take().unwrap()[0]["source"], EXTRACT);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

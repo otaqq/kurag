@@ -77,6 +77,8 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             .route("/ui/asks", axum::routing::post(crate::http::ask_ui))
             .route("/ui/asks/{id}", get(crate::http::asked_ui))
             .route("/ui/jobs", get(crate::http::jobs_list))
+            .route("/ui/schedule", get(crate::http::schedule_view))
+            .route("/ui/extract/run", axum::routing::post(crate::http::extract_run_ui))
             .route("/ui/unused", get(crate::http::unused))
             .route("/ui/machines", get(machines))
             .route("/ui/machines/leases/{id}", axum::routing::delete(release))

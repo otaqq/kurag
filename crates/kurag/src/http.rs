@@ -110,6 +110,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/jobs/{id}", patch(job_update))
         .route("/freshness", get(freshness))
         .route("/sources/{name}/run", post(source_run_api))
+        .route("/extract/run", post(extract_run_api))
         .route("/work/take", post(work_take))
         .route("/schedule", get(schedule_view).put(schedule_report))
         .route("/asks/take", post(asks_take))
@@ -183,6 +184,29 @@ pub(crate) async fn source_run_ui(
     .await
 }
 
+/// Queues one run of the knowledge-graph extraction: 404 while kurag-sync `work` reports none.
+fn request_extract(app: &App, by: &str, body: Option<Json<RunBody>>) -> Result<bool, ApiError> {
+    if app.schedule.view()?["extract"].is_null() {
+        return Err(not_found("no [extract] in the sources file".into()));
+    }
+    let minutes = body.and_then(|b| b.0.minutes).filter(|m| *m > 0.0);
+    Ok(app.schedule.request(crate::schedule::EXTRACT, by, minutes)?)
+}
+
+/// Run the knowledge-graph extraction once, now: queued for kurag-sync `work`, as a source's run is.
+async fn extract_run_api(State(app): S, body: Option<Json<RunBody>>) -> Answer<Value> {
+    blocking(move || Ok(Json(json!({"queued": request_extract(&app, "api", body)?})))).await
+}
+
+/// The same from the screen, started by "screen"; answers the schedule.
+pub(crate) async fn extract_run_ui(State(app): S, body: Option<Json<RunBody>>) -> Answer<Value> {
+    blocking(move || {
+        request_extract(&app, "screen", body)?;
+        Ok(Json(app.schedule.view()?))
+    })
+    .await
+}
+
 /// kurag-sync `work` takes the waiting requests.
 async fn work_take(State(app): S) -> Answer<Value> {
     blocking(move || Ok(Json(json!({"requests": app.schedule.take()?})))).await
@@ -238,7 +262,7 @@ pub(crate) async fn asked_ui(State(app): S, Path(id): Path<i64>) -> Answer<Value
     .await
 }
 
-async fn schedule_view(State(app): S) -> Answer<Value> {
+pub(crate) async fn schedule_view(State(app): S) -> Answer<Value> {
     blocking(move || Ok(Json(app.schedule.view()?))).await
 }
 
