@@ -53,6 +53,9 @@ pub const MAX_RELATIONS: usize = 20;
 pub const TIMEOUT: u64 = 300;
 /// seconds to wait before the 2nd and 3rd try when the model's machine refuses or fails (restarting)
 pub const RETRIES: [u64; 2] = [15, 60];
+/// The one more try for a chunk on which the model repeated itself: at 0 it would do the same again. Measured with
+/// gemma3:12b on the index page of a book: 0 and 0.3 repeat, 0.7 answers.
+pub const REPEATS_TEMPERATURE: f64 = 0.7;
 
 /// How the answer is held to JSON: `schema` (response_format json_schema with item and length limits: a model that
 /// starts repeating itself has to close the JSON), `object` (json_object) or `none`.
@@ -95,10 +98,11 @@ pub fn log(msg: &str) {
 
 /// Why a call to the model failed: `Unreachable` (refused connection or 5xx: the machine is restarting or busy) is
 /// tried again; a timeout is not (the model was working on this chunk and would only work on it again), nor a
-/// refusal (4xx) or a bad answer.
+/// refusal (4xx) or a bad answer. `Repeats` (a 5xx too): the server stopped a model that repeated itself on this chunk.
 #[derive(Debug)]
 pub enum CallError {
     Unreachable(String),
+    Repeats(String),
     Timeout(String),
     Failed(String),
 }
@@ -107,6 +111,7 @@ impl std::fmt::Display for CallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CallError::Unreachable(m) => write!(f, "unreachable: {m}"),
+            CallError::Repeats(m) => write!(f, "the model repeats itself: {m}"),
             CallError::Timeout(m) => write!(f, "timed out: {m}"),
             CallError::Failed(m) => write!(f, "{m}"),
         }
@@ -115,7 +120,7 @@ impl std::fmt::Display for CallError {
 
 /// A chat model.
 pub trait Model: Send + Sync {
-    fn chat(&self, system: &str, user: &str) -> Result<String, CallError>;
+    fn chat(&self, system: &str, user: &str, temperature: f64) -> Result<String, CallError>;
     /// Where it runs, for the log.
     fn place(&self) -> String;
 }
@@ -160,8 +165,12 @@ impl Llm {
 }
 
 impl Model for Llm {
-    fn chat(&self, system: &str, user: &str) -> Result<String, CallError> {
-        let mut req = self.http.post(&self.url).json(&self.body(system, user));
+    fn chat(&self, system: &str, user: &str, temperature: f64) -> Result<String, CallError> {
+        let mut body = self.body(system, user);
+        if temperature != 0.0 {
+            body["temperature"] = json!(temperature);
+        }
+        let mut req = self.http.post(&self.url).json(&body);
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
         }
@@ -177,7 +186,7 @@ impl Model for Llm {
         let r = req.send().map_err(classify)?;
         let status = r.status();
         if status.is_server_error() {
-            return Err(CallError::Unreachable(format!("HTTP {status}")));
+            return Err(server_error(status.as_u16(), &r.text().unwrap_or_default()));
         }
         if !status.is_success() {
             return Err(CallError::Failed(format!("HTTP {status}")));
@@ -199,6 +208,23 @@ impl Model for Llm {
                     .map(|h| u.port().map_or(h.to_string(), |p| format!("{h}:{p}")))
             })
             .unwrap_or_else(|| self.url.clone())
+    }
+}
+
+/// What a 5xx means, from its body (`{"error": {"message"}}` of an OpenAI-compatible API, else its start). Ollama
+/// stops a model that gives the same token over and over with a 500, "prediction aborted, token repeat limit reached".
+fn server_error(status: u16, body: &str) -> CallError {
+    let said = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(String::from))
+        .unwrap_or_else(|| body.to_string());
+    let text = format!("HTTP {status} {}", cut(&squash(&said), 150))
+        .trim_end()
+        .to_string();
+    if said.contains("token repeat limit") {
+        CallError::Repeats(text)
+    } else {
+        CallError::Unreachable(text)
     }
 }
 
@@ -291,21 +317,32 @@ pub struct Chunk {
 }
 
 /// One chunk: the model's answer, parsed, and the seconds it took. `Unreachable` is tried again after each of
-/// `retries` seconds.
+/// `retries` seconds, `Repeats` once, at once, at a higher temperature.
 pub fn extract_one(model: &dyn Model, chunk: &Chunk, retries: &[u64]) -> Result<(Value, f64), String> {
     let text: String = chunk.text.chars().take(MAX_TEXT).collect();
     let mut waits = retries.iter();
+    let mut temperature = 0.0;
     loop {
         let started = Instant::now();
-        match model.chat(PROMPT, &text) {
+        match model.chat(PROMPT, &text, temperature) {
             Ok(answer) => return parse(&answer, &chunk.id).map(|r| (r, started.elapsed().as_secs_f64())),
             Err(CallError::Unreachable(e)) => match waits.next() {
                 Some(&wait) => {
-                    log(&format!("{}: model unreachable, trying again in {wait} s", chunk.id));
+                    log(&format!(
+                        "{}: model unreachable ({e}), trying again in {wait} s",
+                        chunk.id
+                    ));
                     std::thread::sleep(Duration::from_secs(wait));
                 }
                 None => return Err(format!("unreachable: {e}")),
             },
+            Err(CallError::Repeats(_)) if temperature == 0.0 => {
+                temperature = REPEATS_TEMPERATURE;
+                log(&format!(
+                    "{}: the model repeats itself, once more at temperature {temperature}",
+                    chunk.id
+                ));
+            }
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -730,7 +767,7 @@ mod tests {
     }
 
     impl Model for Fake {
-        fn chat(&self, _: &str, user: &str) -> Result<String, CallError> {
+        fn chat(&self, _: &str, user: &str, temperature: f64) -> Result<String, CallError> {
             self.asked.lock().unwrap().push(user.to_string());
             std::thread::sleep(self.delay);
             {
@@ -742,9 +779,14 @@ mod tests {
             }
             match self.fail.get(user).copied() {
                 Some("timeout") => Err(CallError::Timeout("slow".into())),
+                Some("repeats") if temperature == 0.0 => Err(server_error(
+                    500,
+                    r#"{"error": {"message": "prediction aborted, token repeat limit reached"}}"#,
+                )),
+                Some("always repeats") => Err(CallError::Repeats("again".into())),
                 Some("bad") => Ok("not json".into()),
-                Some(_) => Err(CallError::Failed("HTTP 400".into())),
-                None => Ok(r#"{"entities": [{"name": "A", "type": "concept"}, {"name": "B"}], "relations": [{"source": "A", "target": "B", "type": "uses"}]}"#.into()),
+                Some("http") => Err(CallError::Failed("HTTP 400".into())),
+                _ => Ok(r#"{"entities": [{"name": "A", "type": "concept"}, {"name": "B"}], "relations": [{"source": "A", "target": "B", "type": "uses"}]}"#.into()),
             }
         }
         fn place(&self) -> String {
@@ -835,6 +877,14 @@ mod tests {
         f.fail.insert("t".into(), "timeout");
         assert!(extract_one(&f, &c, &[0, 0]).is_err());
         assert_eq!(f.asked.lock().unwrap().len(), 1); // a timeout is not tried again
+        // a model that repeats itself: once more at another temperature, no more than that
+        for (kind, ok) in [("repeats", true), ("always repeats", false)] {
+            f.asked.lock().unwrap().clear();
+            f.fail.insert("t".into(), kind);
+            assert_eq!(extract_one(&f, &c, &[0, 0]).is_ok(), ok);
+            assert_eq!(f.asked.lock().unwrap().len(), 2);
+        }
+        assert_eq!(server_error(503, "busy\n").to_string(), "unreachable: HTTP 503 busy");
     }
 
     #[test]

@@ -538,7 +538,9 @@ key_env = "TASUKEAI_API_KEY"        # if tasukeai needs a key
 Options on the command line win. `--api-bases-file` reads the bases from a file before every batch ("URL" or "URL 2"
 per line, `#` comments), so a caller can take machines out of a running extraction or add them. Each chunk's text is
 cut at 6,000 characters; an answer may hold at most 15 entities and 20 relations; a request waits up to 300 s and is
-retried after 15 and 60 s. A chunk counts as done once its result is on the server, so a stopped run goes on where it
+retried after 15 and 60 s when the API cannot be reached or answers 5xx. When the server stopped a model that
+repeated itself (Ollama: "token repeat limit reached"; seen on the index page of a book, a bare list of terms), the
+chunk is asked once more at temperature 0.7: at 0 the same text repeats again, in every run. A chunk counts as done once its result is on the server, so a stopped run goes on where it
 left off.
 
 Model servers, in this order: `--api-base` or `--api-bases-file`; else `[extract.lease]`: `POST /spread` takes up to

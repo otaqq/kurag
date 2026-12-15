@@ -150,7 +150,7 @@ impl Judge for LlmJudge {
             .borrow()
             .as_ref()
             .unwrap()
-            .chat(SYSTEM, &user)
+            .chat(SYSTEM, &user, 0.0)
             .map_err(|e| e.to_string())?;
         parse(&answer)
     }
