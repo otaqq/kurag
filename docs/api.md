@@ -1,6 +1,6 @@
 # kurag — HTTP API (version 1)
 
-Every route but `/health`, `/hooks/forgejo` (signed instead) and the browser view under `/ui` (its own login) needs
+Every route but `/health`, `/metrics`, `/hooks/forgejo` (signed instead) and the browser view under `/ui` (its own login) needs
 the header
 `X-API-Key: <API_KEY>`. Bodies are JSON (`Content-Type: application/json`). How the scores are made is in
 [search.md](search.md); the settings are in [configuration.md](configuration.md).
@@ -8,6 +8,7 @@ the header
 | Route | Does |
 |---|---|
 | `GET /health` | liveness, and the namespaces on disk |
+| `GET /metrics` | whether the scheduled work runs, for Prometheus ([operations.md](operations.md#metrics-and-alerts)) |
 | `GET /namespaces` | chunks per namespace |
 | `POST /upsert` | add or replace chunks (embeds new text) |
 | `POST /delete` | delete chunks by id prefix |

@@ -119,6 +119,7 @@ pub fn router(app: Arc<App>) -> Router {
     #[allow(unused_mut)]
     let mut routes = Router::new()
         .route("/health", get(health))
+        .route("/metrics", get(crate::metrics::metrics))
         .route("/hooks/forgejo", post(hook_forgejo))
         .merge(api);
     #[cfg(feature = "ui")]

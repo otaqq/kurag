@@ -9,6 +9,7 @@ mod import;
 mod jobs;
 mod kg;
 mod machines;
+mod metrics;
 mod recall;
 mod schedule;
 mod search;

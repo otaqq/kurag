@@ -87,8 +87,38 @@ wait for each other; different namespaces do not). Upserts spend most CPU on edg
 - `GET /namespaces`: chunk counts; `kurag-sync status` adds what the client has sent.
 - Logs (stderr): one line at start (address, data folder, backends) and errors that stop it. Failed requests are
   answered with their reason (`{"detail": ...}`) rather than logged; a proxy in front gives a request log.
-- There is no metrics endpoint yet; container metrics (memory, CPU) and the request latency of a proxy in front
-  cover the rest.
+- `GET /metrics` (no key, Prometheus text format): whether the scheduled work runs; see below. Container metrics
+  (memory, CPU) and the request latency of a proxy in front cover the rest.
+
+### Metrics and alerts
+
+A process that has stopped cannot say so, so the judgement belongs to the monitoring system that scrapes kurag.
+
+| Metric | Labels | Value |
+|---|---|---|
+| `kurag_worker_last_report_timestamp_seconds` | | when `kurag-sync work` last reported (every minute) |
+| `kurag_schedule_last_run_timestamp_seconds` | `kind`, `name` | when a source (`sync`) or the extraction (`extract`, name `all`) last started |
+| `kurag_schedule_next_run_timestamp_seconds` | `kind`, `name` | when it is due next; while it is due and waits, the time of the last report |
+| `kurag_job_last_ok` | `kind`, `name` | 0 when the last ended job of a source or an extracted namespace failed, else 1 (`stopped` by its time limit is not a failure) |
+| `kurag_job_last_end_timestamp_seconds` | `kind`, `name` | when that job ended |
+| `kurag_job_last_failed_items` | `kind`, `name` | files or chunks that failed in it |
+| `kurag_jobs_running`, `kurag_jobs_silent` | | jobs running, and those of them without a report for 15 minutes |
+
+Only the sources and namespaces in the worker's last report are shown, so one taken out of the sources file does not
+stay as a failure. The names of sources and namespaces are readable without the key (as the namespaces are in
+`/health`); keep the route behind the proxy when that matters.
+
+Rules to start from:
+
+```yaml
+- alert: WorkerSilent
+  expr: time() - kurag_worker_last_report_timestamp_seconds > 600
+- alert: JobLate        # due all the time for two hours, and not run
+  expr: kurag_schedule_next_run_timestamp_seconds - time() < 180
+  for: 2h
+- alert: JobFailed
+  expr: kurag_job_last_ok == 0
+```
 
 ## When something is wrong
 
