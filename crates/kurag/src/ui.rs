@@ -81,6 +81,7 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             .route("/ui/schedule", get(crate::http::schedule_view))
             .route("/ui/extract/run", axum::routing::post(crate::http::extract_run_ui))
             .route("/ui/unused", get(crate::http::unused))
+            .route("/ui/settings", get(settings))
             .route("/ui/machines", get(machines))
             .route("/ui/machines/leases/{id}", axum::routing::delete(release))
             .route("/ui/machines/{name}/off", axum::routing::post(turn_off))
@@ -114,6 +115,22 @@ async fn login(State(app): S, req: Request, next: Next) -> Response {
             .into_response();
     }
     next.run(req).await
+}
+
+/// The settings this server runs with, secrets left out (settings.rs).
+async fn settings(State(app): S) -> Result<Json<Value>, ApiError> {
+    blocking(move || {
+        // without a readable sources table the leases are unknown; the rest still shows
+        let reported = app.sources.tasukeai().unwrap_or_default();
+        let t = crate::machines::Tasukeai::from(&app.cfg, &reported);
+        let named = t
+            .as_ref()
+            .is_some_and(|t| reported.iter().any(|r| r.0.trim_end_matches('/') == t.url));
+        let used = t.as_ref().map(|t| (t.url.as_str(), t.jobs.as_slice()));
+        let groups = crate::settings::view(&app.cfg, used, named);
+        Ok(Json(json!({"version": env!("CARGO_PKG_VERSION"), "groups": groups})))
+    })
+    .await
 }
 
 fn open(app: &App, name: &str) -> Result<Arc<Namespace>, ApiError> {

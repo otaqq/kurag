@@ -204,3 +204,9 @@ ol.hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction
 .hit-scores { display: flex; flex-wrap: wrap; gap: 2px 14px; font-variant-numeric: tabular-nums; }
 .hit-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 4px; }
 .hit-text.cut { max-height: 9em; overflow: hidden; mask-image: linear-gradient(#000 65%, transparent); }
+
+/* the settings page: the same columns in every table */
+.settings-table { min-width: 720px; table-layout: fixed; }
+.settings-table th:nth-child(1) { width: 34%; } .settings-table th:nth-child(3) { width: 180px; } .settings-table th:nth-child(4) { width: 130px; }
+.settings-table td:nth-child(3) code { white-space: nowrap; }
+.scroll:has(> .settings-table) { width: 100%; max-width: none; } .settings-table { width: 100%; }

@@ -313,7 +313,7 @@ an import map points `preact` and `htm` at `ui/vendor/`). The frame is the same 
 Menu: Home, Search, Graph (Find); Sources, Namespaces (Knowledge); Jobs, Settings (Run). Home is the dashboard
 (below), Jobs the same job tables with more ended jobs, Namespaces lists them with a link to their graph, Graph is the graph view (search.md, "Graph
 view and section labels"), Search shows what `/search` returns (below), Sources lists the sources and edits one
-(below). Settings is planned and says so. The footer shows the jobs running (and the silent ones) and the
+(below), Settings shows the settings the server runs with (below). The footer shows the jobs running (and the silent ones) and the
 namespaces and chunks.
 
 The graph page keeps its own DOM: `ui/graph.mjs` exports `mount(el, { namespace, t, choose })`, which builds the
@@ -331,6 +331,13 @@ its namespace, its file or page, and a link to the graph drawn around its sectio
 - The walls the header's scope does not open are sent as `exclude`, so a search over "all namespaces" stays in scope.
 - The address holds the search (`#/search/<q=...&ns=...>`, what differs from the defaults), so the back button and a
   link give the same one again.
+
+### Settings on the screen
+
+`GET /ui/settings`: the environment variables the server was started with (configuration.md), each with its value or
+its default, and for tasukeai the URL and jobs taken from the sources file when the variables are not set. Read only:
+changing one means starting kurag again. A key or a password is only said to be set or not, and a URL is sent without
+the login and the query it may carry, so nothing secret reaches the browser.
 
 ### Sources on the screen
 

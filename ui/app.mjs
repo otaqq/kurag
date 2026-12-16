@@ -14,7 +14,7 @@ const MSG = {
   en: {
     g_find: "Find", g_knowledge: "Knowledge", g_run: "Run",
     home: "Home", search: "Search", graph: "Graph", sources: "Sources", namespaces: "Namespaces", jobs: "Jobs", settings: "Settings",
-    lang: "Language", loading: "loading…", notYet: "Not built yet.",
+    lang: "Language", loading: "loading…",
     intro_home: "What kurag holds, and what it is doing.",
     intro_search: "Search one or more namespaces and read the chunks that come back.",
     s_query: "What to look for", s_go: "Search", s_addNs: "Add a namespace…", s_allNs: "all namespaces",
@@ -31,7 +31,17 @@ const MSG = {
     intro_sources: "The folders and sites kurag-sync reads, and their options.",
     intro_namespaces: "The namespaces (shelves) on this server and how many chunks each holds.",
     intro_jobs: "Sync, extraction and other work: who runs it, since when, how far it is and when it should end.",
-    intro_settings: "The settings of this server.",
+    intro_settings: "The settings this server runs with (read only).",
+    c_help: "Settings are environment variables: change them where kurag is started, then restart it. Keys and passwords are never shown, only whether they are set. The sources have their own page.",
+    c_what: "Setting", c_var: "Variable", c_set: "set", c_notSet: "not set",
+    c_from_env: "environment", c_from_default: "default", c_from_sources: "sources file", c_from_unset: "—",
+    c_server: "Server", c_embedding: "Embedding", c_index: "Search and graph", c_tasukeai: "Machines (tasukeai)",
+    c_LISTEN: "Address and port it listens on", c_DATA_DIR: "Folder of the namespaces", c_API_KEY: "Key the clients send", c_HOOK_SECRET: "Secret of push webhooks (not set: no webhooks)",
+    c_UI_USER: "User of this page's login", c_UI_PASSWORD: "Password of this page's login",
+    c_EMBED_URL: "Embedding API", c_EMBED_MODEL: "Embedding model", c_EMBED_API_KEY: "Key of the embedding API", c_EMBED_BATCH: "Texts per request",
+    c_VECTOR_BACKEND: "Where vectors are searched", c_VECTOR_URL: "Its address", c_GRAPH_BACKEND: "Where links and the knowledge graph are walked", c_GRAPH_URL: "Its address",
+    c_EDGE_NEIGHBOURS: "Links made for each new chunk", c_EDGE_MIN: "Weakest similarity kept as a link",
+    c_TASUKEAI_URL: "Server that lends machines", c_TASUKEAI_JOBS: "Jobs machines are lent for", c_TASUKEAI_API_KEY: "Its key",
     nsCount: "namespaces", chunkCount: "chunks", noNamespaces: "No namespace yet.",
     colNamespace: "Namespace", colChunks: "Chunks", openGraph: "graph",
     // graph page
@@ -163,7 +173,7 @@ const MSG = {
   ja: {
     g_find: "探す", g_knowledge: "知識", g_run: "動かす",
     home: "ホーム", search: "検索", graph: "関連図", sources: "情報源", namespaces: "棚", jobs: "仕事", settings: "設定",
-    lang: "言語", loading: "読み込み中…", notYet: "まだ作っていません。",
+    lang: "言語", loading: "読み込み中…",
     intro_home: "kurag が何を持っていて、今何をしているか。",
     intro_search: "1 つか複数の棚（namespace）を検索して、返ってきたチャンクを読む。",
     s_query: "探すこと", s_go: "検索", s_addNs: "棚を足す…", s_allNs: "すべての棚",
@@ -180,7 +190,17 @@ const MSG = {
     intro_sources: "kurag-sync が読むフォルダとサイト、その設定。",
     intro_namespaces: "このサーバーの棚（namespace）と、それぞれのチャンクの数。",
     intro_jobs: "同期・抽出などの仕事: 誰が、いつから、どこまで進み、いつ終わる見込みか。",
-    intro_settings: "このサーバーの設定。",
+    intro_settings: "このサーバーが今使っている設定（見るだけ）。",
+    c_help: "設定は環境変数です。変えるときは、kurag を起動しているところで変えて、起動し直します。鍵とパスワードは出さず、設定してあるかだけを出します。情報源の設定は「情報源」のページにあります。",
+    c_what: "設定", c_var: "環境変数", c_set: "設定あり", c_notSet: "なし",
+    c_from_env: "環境変数", c_from_default: "既定", c_from_sources: "情報源のファイル", c_from_unset: "—",
+    c_server: "サーバー", c_embedding: "embedding", c_index: "検索と関連図", c_tasukeai: "マシン（tasukeai）",
+    c_LISTEN: "待ち受けるアドレスと port", c_DATA_DIR: "棚を置くフォルダ", c_API_KEY: "client が送る鍵", c_HOOK_SECRET: "push の webhook の署名の鍵（なし: webhook を受けない）",
+    c_UI_USER: "この画面のログインの名前", c_UI_PASSWORD: "この画面のログインのパスワード",
+    c_EMBED_URL: "embedding の API", c_EMBED_MODEL: "embedding のモデル", c_EMBED_API_KEY: "embedding の API の鍵", c_EMBED_BATCH: "1 回に送る本文の数",
+    c_VECTOR_BACKEND: "vector を検索する backend", c_VECTOR_URL: "そのアドレス", c_GRAPH_BACKEND: "つながりとナレッジグラフをたどる backend", c_GRAPH_URL: "そのアドレス",
+    c_EDGE_NEIGHBOURS: "新しいチャンク 1 つに付けるつながりの数", c_EDGE_MIN: "つながりとして残す類似度の下限",
+    c_TASUKEAI_URL: "マシンを貸すサーバー", c_TASUKEAI_JOBS: "マシンを借りる仕事", c_TASUKEAI_API_KEY: "その鍵",
     nsCount: "棚", chunkCount: "チャンク", noNamespaces: "棚はまだありません。",
     colNamespace: "棚（namespace）", colChunks: "チャンク", openGraph: "関連図",
     g_tree: "木", g_levels: "階層", g_treeToggle: "木を出す・隠す", g_searchHere: "この棚を検索（Enter）",
@@ -1204,6 +1224,21 @@ function Unused({ name }) {
       </table></div>` : html`<p class="empty">${t("unusedNone")}</p>`}` : null}`;
 }
 
+// The server's settings, read only; keys and passwords only as set or not (the server never sends them)
+function Settings() {
+  const [v, setV] = useState(null), [err, setErr] = useState(null);
+  useEffect(() => { get("ui/settings").then(setV, e => setErr(e.message)); }, []);
+  if (err) return html`<p class="warn">${err}</p>`;
+  if (!v) return html`<p class="muted">${t("loading")}</p>`;
+  const value = (r) => r.secret ? html`<span class=${"chip " + (r.value ? "st-ok" : "")}>${t(r.value ? "c_set" : "c_notSet")}</span>`
+    : r.value === null || r.value === "" ? html`<span class="muted">—</span>` : html`<code>${String(r.value)}</code>`;
+  return html`<p class="help">${t("c_help")}</p><p>kurag ${v.version}</p>
+    ${v.groups.map(g => html`<h2>${t("c_" + g.group)}</h2><div class="scroll"><table class="settings-table">
+      <thead><tr><th>${t("c_what")}</th><th>${t("colValue")}</th><th>${t("c_var")}</th><th>${t("colFrom")}</th></tr></thead>
+      <tbody>${g.rows.map(r => html`<tr><td class="wrap">${t("c_" + r.var)}</td><td class="wrap">${value(r)}</td>
+        <td><code>${r.var}</code></td><td>${t("c_from_" + r.from)}</td></tr>`)}</tbody></table></div>`)}`;
+}
+
 function Footer({ ns, jobs, walls, src }) {
   if (!ns) return html`<footer class="foot"></footer>`;
   const { n, chunks } = totals(ns);
@@ -1252,7 +1287,7 @@ function App() {
   else if (r.name === "addsrc") body = html`<${AddSource} key=${r.id} kind=${r.id} src=${s.src} ns=${ns} onSrc=${setSrc} />`;
   else if (r.name === "roots") body = html`<${Roots} src=${s.src} onSrc=${setSrc} />`;
   else if (r.name === "sources") body = r.id ? html`<${Source} src=${s.src} name=${r.id} onSrc=${setSrc} />` : html`<${Sources} src=${s.src} onSrc=${setSrc} />`;
-  else body = html`<p class="empty">${t("notYet")}</p>`;
+  else body = html`<${Settings} />`;
   return html`
     <header class="top">
       <a class="brand" href="#/home">kurag</a>

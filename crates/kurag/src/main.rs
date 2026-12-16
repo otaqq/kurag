@@ -16,6 +16,8 @@ mod search;
 // without the graph view only the label forgetting is used
 #[cfg_attr(not(feature = "ui"), allow(dead_code))]
 mod sections;
+#[cfg(feature = "ui")]
+mod settings;
 mod sources;
 mod store;
 #[cfg(feature = "ui")]

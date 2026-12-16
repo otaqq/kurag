@@ -45,7 +45,7 @@ fn stamp() -> String {
 }
 
 pub struct Tasukeai {
-    url: String,
+    pub url: String,
     key: Option<String>,
     /// tasukeai jobs kurag takes leases for (`[extract.lease]`, `[source.ocr.model.lease]`, ...)
     pub jobs: Vec<String>,
