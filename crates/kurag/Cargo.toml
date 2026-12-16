@@ -1,6 +1,6 @@
 [package]
 name = "kurag"
-version = "0.4.5"
+version = "0.5.0"
 description = "Retrieval server for RAG: vector, full-text and hybrid search, a similarity graph and a knowledge graph"
 edition.workspace = true
 license.workspace = true
