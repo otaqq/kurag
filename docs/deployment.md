@@ -37,13 +37,13 @@ VECTOR_BACKEND=txtai VECTOR_URL=http://txtai:9670 \
 | `VECTOR_BACKEND`, `VECTOR_URL`, `GRAPH_BACKEND`, `GRAPH_URL` | `memory`, -, `sqlite`, - | the backends; the services are `http://txtai:9670` and `http://helixdb:8080` |
 | `KURAG_UI_USER`, `KURAG_UI_PASSWORD` | empty | the browser view's login |
 | `KURAG_HOOK_SECRET` | empty | the secret push webhooks are signed with (`POST /hooks/forgejo`); empty: no hooks |
-| `TASUKEAI_URL`, `TASUKEAI_API_KEY`, `TASUKEAI_JOBS` | empty | the machines on the home page; empty: the tasukeai and jobs of the sources file's leases (configuration.md, "Machines on the home page") |
+| `TASUKEAI_URL`, `TASUKEAI_API_KEY`, `TASUKEAI_JOBS` | empty | the machines on the home page; empty: the tasukeai and jobs of the sources file's leases ([screen.md](screen.md#machines)) |
 | `KURAG_SYNC_DIR`, `TZ` | `./sync`, `UTC` | the `sync` profile: the folder with `sources.toml`, `.env` and kurag-sync's state; the time zone of cron schedules |
 | `KURAG_VERSION`, `HELIXDB_VERSION` | `latest`, `v0.0.13` | image tags |
 | `KURAG_PORT` | 9650 | published port |
 
 The profiles `txtai` and `helixdb` only start the services; kurag uses them when the backend variables say so. The
-profile `sync` runs `kurag-sync work` (configuration.md, "The schedule") from the image's target `sync` (Debian slim
+profile `sync` runs `kurag-sync work` ([sources.md](sources.md#schedule)) from the image's target `sync` (Debian slim
 with poppler-utils, poppler-data, git and time zones, 334 MB; built from source, not published): its `sources.toml`
 sets `[rag] url = "http://kurag:9650"`, and every folder the sources read is mounted at the path the file names,
 read-only. Automounted network folders (systemd automount, autofs) need the mount propagation `:ro,rslave`, so a
@@ -73,7 +73,7 @@ replicas, and an upgrade stops the old Pod before the new one starts. The chart 
 | `vector.backend`, `vector.url` | `memory`, empty | `txtai` without a URL runs kurag-txtai in the same Pod (`/data/txtai`, reached on 127.0.0.1:9670); `helixdb` needs a URL |
 | `graph.backend`, `graph.url` | `sqlite`, empty | `helixdb` needs a URL |
 | `txtai.image.*`, `txtai.resources` | `ghcr.io/otaqq/kurag-txtai`, 128Mi / 1Gi | the sidecar |
-| `ui.existingSecret`, `ui.userKey`, `ui.passwordKey` | none, `ui-user`, `ui-password` | the graph view's login; off without |
+| `ui.existingSecret`, `ui.userKey`, `ui.passwordKey` | none, `ui-user`, `ui-password` | the browser view's login; off without |
 | `extraEnv` | `[]` | more variables (`EDGE_NEIGHBOURS`, `EMBED_BATCH`, ...) |
 | `persistence.enabled`, `size`, `storageClass`, `existingClaim`, `accessModes` | `true`, `10Gi`, default class, none, RWO | the data folder; the claim is kept on uninstall |
 | `service.type`, `service.port` | `ClusterIP`, 9650 | |
@@ -112,13 +112,24 @@ systemctl daemon-reload && systemctl enable --now kurag kurag-sync.timer
   (`RAG_API_KEY=...`). PDFs need `pdftotext` (poppler-utils), git sources `git`.
 - With `VECTOR_BACKEND=txtai`, run kurag-txtai as a container next to it, or from `backends/txtai` with Python 3.13
   (`pip install -r requirements.txt; python server.py`).
-- For web sources with `render` (configuration.md), run kurag-renderer (`backends/renderer`, port 9680) and, for its
-  `lightpanda` engine, Lightpanda's image (`lightpanda/browser`, CDP on 9222) next to kurag-sync, for example:
-  `docker run -d --name lightpanda lightpanda/browser:1.0.5 /bin/lightpanda serve --host 0.0.0.0 --port 9222
-  --advertise-host lightpanda` and kurag-renderer with `LIGHTPANDA_CDP=ws://lightpanda:9222` on the same network,
-  published on `127.0.0.1:9680` only. Lightpanda refuses CDP clients that name another host (`--advertise-host`). The
-  renderer fetches any URL it is given: never publish it beyond kurag-sync. Its image is Microsoft's Playwright image
-  (about 3.8 GB, all its browsers); it is not part of the releases. Test: `backends/renderer/test_render.py`.
+
+## Renderer for web pages
+
+For web sources that need JavaScript ([sources.md](sources.md#pages-that-need-javascript)), run kurag-renderer
+(`backends/renderer`, port 9680) next to kurag-sync. Its `chromium` engine is built in; `lightpanda` needs Lightpanda's
+image:
+
+```sh
+docker build -t kurag-renderer backends/renderer
+docker network create render
+docker run -d --name lightpanda --network render lightpanda/browser:1.0.5 \
+  /bin/lightpanda serve --host 0.0.0.0 --port 9222 --advertise-host lightpanda
+docker run -d --name renderer --network render -p 127.0.0.1:9680:9680 \
+  -e LIGHTPANDA_CDP=ws://lightpanda:9222 kurag-renderer
+```
+
+The renderer fetches any URL it is given: never publish it beyond kurag-sync. Its image is built on Microsoft's
+Playwright image (about 3.8 GB, all its browsers) and is not part of the releases.
 
 ## From source
 
@@ -140,6 +151,8 @@ variables in the Dockerfile, not in `Cargo.toml`, so local release builds stay f
   is converted); a version that changes it will say so there. The HTTP API stays at version 1.
 - Compose: `docker compose pull && docker compose up -d`. Helm: `helm upgrade` (Recreate: a short stop). systemd:
   replace the binary, `systemctl restart kurag`.
+- Coming from 0.4: PDFs, EPUBs and Markdown files are each read once again, and parts whose chunks are now made
+  differently are sent again. Nothing has to be changed by hand.
 - After an upgrade the vector index of each namespace is loaded (memory) or checked against the database (txtai,
   HelixDB) when the namespace is first used; the first searches are slower.
 
@@ -155,10 +168,12 @@ sends every part again (the server keeps vectors of unchanged text, so this cost
 
 - Every API route needs the API key; it is compared without an early exit (no timing hint). Use a long random key, and TLS in front
   (Ingress, reverse proxy) when the API crosses a network you do not trust: kurag itself speaks plain HTTP.
-- The graph view shows document text: it has its own Basic login and is off without `UI_PASSWORD`.
+- The browser view shows document text and can change sources: it has its own Basic login and is off without
+  `UI_PASSWORD`. Whoever has the login can make kurag-sync read any folder it can see, so mount only what may be read.
 - The images run as a non-root user with no shell; the chart sets a read-only root filesystem and drops every
   capability. Only the data folder is written.
 - The embedding API sees every text that is added and every query; choose where it runs accordingly. TLS to it uses
   the bundled Mozilla roots (webpki-roots), not the system store: an API behind a private CA needs plain HTTP on a
   trusted network for now.
-- CI scans both images and the repository with Trivy and the lock file with cargo-audit (`security.yml`).
+- CI scans the images, the repository and the dependencies, and CodeQL the code
+  ([development.md](development.md#ci)).

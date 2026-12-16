@@ -1,9 +1,7 @@
 # kurag — operations: resources, speed, running it
 
-What kurag uses, how fast it answers, and what to watch. The numbers are measurements on real data (Japanese and
-English books and notes, 768-dimension embeddings), with the machine stated; the formulas below are fitted to them
-and are estimates, not limits. How the parts work is in [architecture.md](architecture.md) and
-[search.md](search.md); the settings are in [configuration.md](configuration.md).
+What kurag uses, how fast it answers, and what to watch. The numbers come from [measurements.md](measurements.md); the
+formulas are estimates fitted to them, not limits. The settings are in [configuration.md](configuration.md).
 
 ## Where the work goes
 
@@ -16,51 +14,39 @@ and are estimates, not limits. How the parts work is in [architecture.md](archit
 | `/kg/*` | SQLite only |
 
 The embedding API is the slowest part of adding documents and a fixed cost per vector query (27 ms p50 for one query
-through a local proxy to a small model on GPU, in the measurements below). Searching many namespaces costs a search
+through a local proxy to a small model on GPU, as measured). Searching many namespaces costs a search
 per namespace: ask for the subtree you need (`"namespaces": ["books.math"]`) rather than everything.
 
 ## Memory
 
-| Part | Grows with | Measured |
+| Part | Grows with | About |
 |---|---|---|
-| kurag, `memory` backend | the vectors of the namespaces opened: about `dims` bytes per chunk (8-bit) plus fixed overhead | 320–330 MB resident with 263,000 chunks open (vectors 202 MB); 351 MiB with 285,000 |
-| kurag, `txtai` or `helixdb` backend | SQLite page cache and open namespaces only: up to 256 KiB of page cache per open namespace (`pragma cache_size`) | 127 MiB with 326,000 chunks in 53 namespaces, after searching all of them; 14 MiB just after start. With SQLite's default cache (2,000 KiB) 82 namespaces held 208 MiB; reading every table of the same 82 databases took 164 MiB of cache with the default and 29 MiB with 256 KiB |
-| kurag-txtai | its indexes: about `dims` bytes per chunk (SQ8) plus Python, numpy and faiss | 380 MiB with 326,000 chunks |
-| HelixDB | its caches (it sizes them from the memory it may use) | 1.2 GiB with 47,000 chunks (vectors only), 340–410 MiB more as graph backend |
+| kurag, `memory` backend | the vectors of the namespaces opened | one byte per dimension per chunk, plus fixed overhead: 330 MB with 263,000 chunks |
+| kurag, `txtai` or `helixdb` backend | the number of open namespaces | 127 MiB with 326,000 chunks in 53 namespaces |
+| kurag-txtai | its indexes | one byte per dimension per chunk, plus Python and faiss: 380 MiB with 326,000 chunks |
+| HelixDB | its caches | 1.2 GiB with 47,000 chunks |
 
 Estimate for the `memory` backend: `chunks × dims × 1 byte × 1.1 + 100 MB`. For 1 million chunks of 768 dimensions
 that is about 950 MB; past a few million, use `txtai` (its IVF and memory-mapped index kinds keep memory down) on
 a machine that has the room. Namespaces open on first use and stay open.
 
-Each open namespace keeps its SQLite connection, and so its page cache, for the life of the server; that is why the
-cache is kept small. The file's pages stay in the OS page cache, which the kernel gives back when memory is short:
-a query over all 82 namespaces (full-text match and its chunks) took a median 13.0 ms with the default cache and
-13.8 ms with 256 KiB, once the files were in the OS cache (2026-12-14, 30 queries).
+Details: [measurements.md](measurements.md#memory).
 
 ## Disk
 
-| What | Per chunk (768 dims) | Measured |
-|---|---|---|
-| kurag data folder: text, full-text index, float16 vector copy (1.5 KB), similarity edges, knowledge graph | about 5.5–6 KB with typical 1,000–1,500-character chunks | 1.9 GB for 326,000 chunks in 53 namespaces |
-| kurag-txtai indexes (SQ8) | about 0.8 KB | 245 MB for the same |
-| sync client caches (extracted PDF/EPUB text, git trees) | the source text | 0.5 GB for 1,086 files (mostly books) |
+| What | Per chunk (768 dimensions) |
+|---|---|
+| kurag's data folder: text, full-text index, float16 vectors, edges, knowledge graph | 5.5–6 KB with typical 1,000–1,500-character chunks |
+| kurag-txtai's indexes | 0.8 KB |
+| kurag-sync's caches: extracted PDF and EPUB text, git trees, web pages | the source text |
 
 SQLite files do not shrink when chunks are deleted; the space is reused by later upserts.
 
 ## Search latency
 
-Measured 2026-11-07 on a 4-vCPU VM with 16 GB, `VECTOR_BACKEND=txtai`, 53 namespaces, 326,000 chunks, 10 Japanese
-questions, limit 5, embedding through a local proxy:
-
-| Scope | vector p50 | text p50 | hybrid p50 |
-|---|---|---|---|
-| one small namespace (272 chunks) | 31 ms | 3 ms | 33 ms |
-| a subtree of 17 namespaces | 278 ms | 26 ms | 319 ms |
-| all 53 namespaces | 371 ms | 57 ms | 449 ms |
-
-On one namespace of 33,000 chunks (2-vCPU VM, 77 questions): vector 37–62 ms, hybrid 53–175 ms depending on the
-backend (search.md, "Vector index backends"). `graph: n` adds a lookup of stored edges (milliseconds); `kg: n` adds
-the knowledge-graph walk (tens of milliseconds in SQLite).
+With 326,000 chunks in 53 namespaces on 4 vCPU: about 30 ms in one small namespace and 450 ms over all of them
+(hybrid, median), most of the first being the embedding of the query. Tables by scope and mode:
+[measurements.md](measurements.md#search-latency). `graph: n` adds milliseconds, `kg: n` tens of milliseconds.
 
 ## Adding documents
 
@@ -70,7 +56,7 @@ the knowledge-graph walk (tens of milliseconds in SQLite).
   noticeable on large namespaces and with external indexes. Lower `EDGE_NEIGHBOURS` for bulk loads if similarity
   edges (graph expansion, the graph view) matter less.
 - kurag-sync sends at most 200 chunks per request and saves its state after each, so a stopped run goes on where it
-  left off. Reading all 1,086 files of the deployment above again (no changes, text from the cache) took 2 min 57 s.
+  left off. Reading about 1,100 files again (no changes, text from the cache) takes about 3 minutes.
 - Filling an external index from the stored vectors (after `/rebuild`, a new txtai, a copied data folder) needs no
   embedding: 3 s for 47,000 vectors into txtai, 14 s for 326,000; 50 s for 47,000 into HelixDB.
 

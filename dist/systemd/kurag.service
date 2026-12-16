@@ -1,5 +1,5 @@
 # Example systemd unit for the kurag binary. Copy to /etc/systemd/system/, create the user and the folders, put the
-# settings in /etc/kurag/kurag.env (API_KEY, EMBED_URL, ...; docs/architecture.md, "Deployment"), then
+# settings in /etc/kurag/kurag.env (API_KEY, EMBED_URL, ...; docs/deployment.md), then
 #   systemctl daemon-reload && systemctl enable --now kurag
 [Unit]
 Description=kurag retrieval server

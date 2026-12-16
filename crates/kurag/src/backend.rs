@@ -197,7 +197,7 @@ pub struct HelixClient {
 const HELIX_LABEL: &str = "KuragChunk";
 
 /// HelixDB's HNSW search widens with the number of hits asked for: on 33,000 vectors recall@5 against exact search
-/// was 81 % asking for 5 or 50, 91 % for 200 and 99 % for 800, its cap (docs/search.md, "Vector index backends").
+/// was 81 % asking for 5 or 50, 91 % for 200 and 99 % for 800, its cap (docs/measurements.md, "Vector index backends").
 /// Searches ask for HELIX_SEARCH_CANDIDATES and keep the best k; the edges made on upsert, one search per new chunk,
 /// ask for ten times k and at least HELIX_EDGE_CANDIDATES.
 const HELIX_SEARCH_CANDIDATES: usize = 800;

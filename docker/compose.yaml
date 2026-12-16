@@ -4,7 +4,7 @@
 # (or put those variables in docker/.env). This runs the published images (KURAG_VERSION, default latest;
 # `docker compose pull` to update). To build from source instead: add --build.
 #
-# Optional engines (README.md, "Settings"), each a profile:
+# Optional engines (docs/configuration.md), each a profile:
 #   txtai:   vector index in txtai's ANN (faiss)  -> --profile txtai   and VECTOR_BACKEND=txtai
 #   helixdb: vector index or graphs in HelixDB    -> --profile helixdb and VECTOR_BACKEND=helixdb or GRAPH_BACKEND=helixdb
 #   sync:    kurag-sync work, resident: runs the sources on their schedule and when asked (built from source;

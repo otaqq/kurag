@@ -17,7 +17,7 @@ backends/renderer/    kurag-renderer: a page's HTML after its JavaScript ran (Py
 docker/               Dockerfile (image, binaries) and compose.yaml
 charts/kurag/         Helm chart
 dist/systemd/         example units
-docs/                 design, architecture, search, api, configuration, deployment, operations, development
+docs/                 the documentation; docs/images/ its pictures
 .github/workflows/    ci, release, security
 ```
 
@@ -50,7 +50,7 @@ KURAG_URL=http://127.0.0.1:9650 KURAG_API_KEY=ct cargo test -p kurag-contract
 ```
 
 Each test writes under its own root namespace (`ct<run>-<test>`) and leaves its data behind: use a throwaway data
-folder. A new API behaviour gets a contract test first (design.md, "Contract tests").
+folder. A new API behaviour gets a contract test first ([design.md](design.md#contract-tests)).
 
 ## Tools for comparing and measuring
 
@@ -64,7 +64,7 @@ folder. A new API behaviour gets a contract test first (design.md, "Contract tes
 ## kurag-sync and its Python origin
 
 kurag-sync recognises what was sent before by the sha256 of each part's text, and its state files may come from the
-Python client it replaces (txtai-kura-sync). So the text must come out byte for byte the same:
+Python client it was ported from (txtai-kura-sync). So the text must come out byte for byte the same:
 
 - `pystr.rs` follows Python's string rules where the text depends on them: `splitlines` (also `\v`, `\f`, `\x1c`..,
   U+2028), `isspace` (Unicode White_Space plus `\x1c`..`\x1f`), lengths in code points, universal newlines when
@@ -85,9 +85,8 @@ the release notes.
 
 1. Raise the version in `crates/kurag/Cargo.toml`, `crates/kurag-core/Cargo.toml`, `crates/kurag-sync/Cargo.toml`
    and `charts/kurag/Chart.yaml` (`version` and `appVersion`); CI checks that the chart follows the crate.
-2. Note the change in the docs (architecture.md "State" names the version).
-3. Commit, push, wait for CI.
-4. Tag `v<version>` and push the tag: `release.yml` checks that the tag matches `Cargo.toml`, builds the static
+2. Commit, push, wait for CI.
+3. Tag `v<version>` and push the tag: `release.yml` checks that the tag matches `Cargo.toml`, builds the static
    binaries natively for x86_64 and aarch64 and runs the tests there, pushes the multi-arch images
    (`ghcr.io/otaqq/kurag`, `ghcr.io/otaqq/kurag-txtai`) with SBOM and provenance, the chart
    (`oci://ghcr.io/otaqq/charts/kurag`), and a GitHub Release with archives and `SHA256SUMS`. A tag with `-`

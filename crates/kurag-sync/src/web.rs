@@ -1,4 +1,4 @@
-//! Web sources (`type = "web"`, docs/configuration.md "Web sources"): the pages a source names are fetched into
+//! Web sources (`type = "web"`, docs/sources.md "Web pages"): the pages a source names are fetched into
 //! `<data>/cache/web/<name>/pages/` (or the folder `dir`) as Markdown (and PDFs and text as they are), which run then reads like a folder: change
 //! detection, namespaces, walls, chunks and deletes are those of a dir source.
 //!

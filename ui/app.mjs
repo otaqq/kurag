@@ -852,7 +852,7 @@ function Sources({ src, onSrc }) {
     <${Export} src=${{ ...src, sources: list }} />`;
 }
 
-// ---------- adding a source by its kind: a folder, a URL downloaded, a URL referenced (docs/configuration.md) ----------
+// ---------- adding a source by its kind: a folder, a URL downloaded, a URL referenced (docs/sources.md) ----------
 
 const KINDS = ["folder", "download", "reference"];
 const kindOf = (v) => v.type === "web" ? (v.fetch === "reference" ? "reference" : "download")

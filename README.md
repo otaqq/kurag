@@ -1,62 +1,37 @@
 # kurag
 
-A retrieval server for RAG: vector, full-text and hybrid search, a similarity graph and a knowledge graph behind
-one HTTP API, with a sync client that keeps it in step with your files. One static binary, SQLite inside, small
-memory. The name is *kura* (蔵, storehouse) + *RAG*.
+A retrieval server for RAG: search your own documents by meaning and by words, from one small binary. It comes with a
+client that keeps it in step with your files and web pages, and with a screen to see what is inside.
 
-Status: v0.4.0. The HTTP API (version 1) is stable; a configuration file and more engines are still to come.
-Tested with Japanese and English text, hundreds of thousands of chunks.
+The name is *kura* (蔵, storehouse) + *RAG*.
+
+![The search page: a question, the chunks that came back and their scores](docs/images/search.png)
 
 ## What it does
 
-- **Namespaces**: one index per shelf (`books.math.algebra`); search one, several, or a subtree.
-- **Search modes**: `vector` (cosine over 8-bit vectors), `text` (words plus CJK bigrams, coverage + BM25),
-  `hybrid` (both, fused by RRF), and `graph` expansion along similarity edges between chunks.
-- **Knowledge graph**: entities, relations and mentions sent by clients (`/kg/upsert`), a to-do list of chunks not
-  extracted yet (`/kg/todo`), `/kg/search`, and `kg: n` in hybrid search to bring in chunks the graph reaches.
-- **Replaceable engines**: chunks, full text and graphs live in SQLite; the vector index can be kept in memory or
-  handed to txtai (faiss) or HelixDB; graphs can be walked in SQLite or in HelixDB.
-- **Browser view**: `/ui`, a view with a side menu; its graph page draws sections and their links or the knowledge graph around an entity, and its sources
-  page changes kurag-sync's sources over the sources file (the file gives the initial values).
-- **kurag-sync**: reads git repositories, folders, shelves of books (Markdown, text, PDF via `pdftotext`, EPUB) and
-  web pages (lists of links, feeds, sitemaps; robots.txt, conditional requests, HTML to Markdown by an external
-  command, trafilatura by default),
-  splits them into sections, pages and chapters, and sends only what changed; also runs knowledge-graph extraction
-  with any OpenAI-compatible LLM API.
+- **Hybrid search**: vectors and full text, fused by rank. Japanese and Chinese are found as well as languages with
+  spaces.
+- **Namespaces**: one index per shelf (`books.math.algebra`); search one, several, or everything under one.
+- **Reads your sources** (`kurag-sync`): folders, git repositories, PDF, EPUB, scanned books through OCR, web pages,
+  feeds, whole sites, releases, Wikipedia. Only what changed is sent.
+- **Graphs**: links between similar sections, and a knowledge graph an LLM of your choice extracts.
+- **A screen**: search, graphs, sources, schedules and jobs in the browser, in English and Japanese.
+- **Small**: SQLite inside, one binary, about 330 MB of memory for 263,000 chunks. The vector index can move to txtai
+  (faiss) when the data outgrows that.
+
+![The graph page: sections of the documentation linked by similarity](docs/images/graph.png)
 
 ## Quick start
 
-kurag needs an OpenAI-compatible embedding API (Ollama, LiteLLM, vLLM, ...).
-
-**Docker Compose** (from a clone of this repository):
+kurag needs an OpenAI-compatible embedding API, such as [Ollama](https://ollama.com) (`ollama pull embeddinggemma`).
 
 ```sh
-KURAG_API_KEY=change-me EMBED_URL=http://host.docker.internal:11434/v1 EMBED_MODEL=embeddinggemma \
-  docker compose -f docker/compose.yaml up -d
+docker run -d --name kurag -p 9650:9650 -v kurag-data:/data --add-host host.docker.internal:host-gateway \
+  -e API_KEY=change-me -e UI_USER=me -e UI_PASSWORD=change-me-too \
+  -e EMBED_URL=http://host.docker.internal:11434/v1 -e EMBED_MODEL=embeddinggemma ghcr.io/otaqq/kurag
 ```
 
-`--profile txtai` adds the txtai vector index (with `VECTOR_BACKEND=txtai VECTOR_URL=http://txtai:9670`),
-`--profile helixdb` a HelixDB server.
-
-**Docker**:
-
-```sh
-docker run -d -p 9650:9650 -v kurag-data:/data -e API_KEY=change-me \
-  -e EMBED_URL=http://embeddings.example:11434/v1 -e EMBED_MODEL=embeddinggemma ghcr.io/otaqq/kurag
-```
-
-**Kubernetes** (Helm; one Pod with a volume, the API key from a Secret you create):
-
-```sh
-kubectl create secret generic kurag-api-key --from-literal=api-key=change-me
-helm install kurag oci://ghcr.io/otaqq/charts/kurag \
-  --set apiKey.existingSecret=kurag-api-key --set embed.url=http://ollama:11434/v1 --set embed.model=embeddinggemma
-```
-
-**systemd**: the release archives hold `kurag`, `kurag-sync` and units in `dist/systemd/` (`kurag.service`, and
-`kurag-sync.service` with a timer that sends what changed every hour).
-
-Add and search:
+Add a text and search it:
 
 ```sh
 curl -s localhost:9650/upsert -H 'X-API-Key: change-me' -H 'Content-Type: application/json' -d '{
@@ -66,71 +41,33 @@ curl -s localhost:9650/search -H 'X-API-Key: change-me' -H 'Content-Type: applic
   "query": "where are chunks stored?", "namespaces": ["notes"], "mode": "hybrid", "limit": 5}'
 ```
 
-Chunk ids are `<source>:<path>#<section>#<n>`; `/delete` removes every chunk whose id starts with a prefix.
-More on images, the chart and the units: [docs/deployment.md](docs/deployment.md).
-
-### Settings (environment)
-
-| Variable | Meaning |
-|---|---|
-| `API_KEY` | required; clients send it as `X-API-Key` |
-| `EMBED_URL`, `EMBED_MODEL`, `EMBED_API_KEY`, `EMBED_BATCH` | the embedding API (required: `EMBED_URL`) |
-| `LISTEN`, `DATA_DIR` | address (default `0.0.0.0:9650`) and data folder (default `data`; `/data` in the image) |
-| `VECTOR_BACKEND`, `VECTOR_URL` | `memory` (default), `txtai` (with `backends/txtai`), `helixdb` |
-| `GRAPH_BACKEND`, `GRAPH_URL` | `sqlite` (default), `helixdb` |
-| `EDGE_NEIGHBOURS`, `EDGE_MIN` | similarity edges per chunk |
-| `UI_USER`, `UI_PASSWORD` | the graph view at `/ui` (off without a password) |
-
-### kurag-sync
-
-```toml
-# sources.toml
-[rag]
-url = "http://localhost:9650"     # the key comes from RAG_API_KEY (environment or .env next to this file)
-
-[[source]]
-name = "docs"
-type = "git"
-url = "https://example.org/team/docs.git"
-namespace = "team.docs"
-include = ["**/*.md"]
-
-[[source]]
-name = "books"
-type = "shelf"
-sub = "book"
-include = ["**/*.pdf", "**/*.epub"]
-prefer = ["epub", "pdf"]
-[source.map]
-"math.algebra" = ["/srv/books/math/algebra"]
-```
-
-```sh
-kurag-sync --config sources.toml --data ./state run --dry-run   # what would be sent
-kurag-sync --config sources.toml --data ./state run             # send what changed
-kurag-sync --config sources.toml --data ./state run --due       # only sources whose schedule has come (cron)
-kurag-sync --config sources.toml extract --namespace team.docs --model gemma4:12b-it-qat --api-base http://llm.example/v1
-```
+The screen is at <http://localhost:9650/ui>. **[Getting started](docs/getting-started.md)** goes on from here to your own
+documents.
 
 ## Documentation
 
-- [docs/api.md](docs/api.md): every route, request and answer, scores, errors
-- [docs/configuration.md](docs/configuration.md): server settings, backends, kurag-sync's sources file
-- [docs/deployment.md](docs/deployment.md): images, Docker Compose, Helm, systemd, upgrades, backups, security
-- [docs/operations.md](docs/operations.md): memory, disk and latency (measured), watching it, troubleshooting
-- [docs/development.md](docs/development.md): build, tests, CI, releases
-- [docs/design.md](docs/design.md): why kurag exists, principles, contract tests, plan
-- [docs/architecture.md](docs/architecture.md): parts, state, storage, the sync client, measurements
-- [docs/search.md](docs/search.md): how search works inside (tokenizer, scores, quantization, graphs)
+| | |
+|---|---|
+| **Use it** | |
+| [Getting started](docs/getting-started.md) | from nothing to searching your documents |
+| [The screen](docs/screen.md) | what each page is for |
+| [Sources](docs/sources.md) | what kurag-sync can read, OCR, schedules, knowledge graph extraction |
+| [HTTP API](docs/api.md) | every route, request and answer |
+| **Run it** | |
+| [Deployment](docs/deployment.md) | Docker Compose, Kubernetes (Helm), systemd, upgrades, backups, security |
+| [Configuration](docs/configuration.md) | the server's settings, engines, kurag-sync's commands |
+| [Operations](docs/operations.md) | memory, disk, speed, metrics and alerts, troubleshooting |
+| **Understand it** | |
+| [How search works](docs/search.md) | terms, scores, quantization, fusion, graphs |
+| [Architecture](docs/architecture.md) | the parts and how they talk |
+| [Design](docs/design.md) | why it is built this way |
+| [Measurements](docs/measurements.md) | the numbers behind the defaults |
+| [Development](docs/development.md) | build, tests, CI, releases |
 
-## Development
-
-`cargo test --workspace` runs the unit tests. The contract tests (`tests/contract/`) are black-box HTTP tests
-against a running server: start `fake-embed` (a stand-in embedding API in the same crate), point a server at it,
-then `KURAG_URL=http://localhost:9650 KURAG_API_KEY=... cargo test -p kurag-contract`. CI
-(`.github/workflows/ci.yml`) runs these, `cargo fmt --check`, `clippy -D warnings`, the images and the Helm chart.
+The HTTP API (version 1) is stable. Releases are on
+[GitHub](https://github.com/otaqq/kurag/releases).
 
 ## License
 
-Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). The browser view bundles Preact (MIT), htm (Apache-2.0) and
+Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). The screen bundles Preact (MIT), htm (Apache-2.0) and
 Cytoscape.js (MIT); see [ui/vendor/README.md](ui/vendor/README.md).

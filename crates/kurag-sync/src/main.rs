@@ -1,4 +1,4 @@
-//! kurag-sync: the client that fills a kurag server (docs/design.md, "Why the sync client is here"), with the
+//! kurag-sync: the client that fills a kurag server (docs/design.md, "The sync client is part of kurag"), with the
 //! command line and config of txtai-kura-sync:
 //!
 //!   kurag-sync [--config sources.toml] [--data DIR] [--env-file .env] run [--source NAME] [--kind KIND]

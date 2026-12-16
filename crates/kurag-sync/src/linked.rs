@@ -1,4 +1,4 @@
-//! Links of a web source's lists that are not pages to fetch as they are (docs/configuration.md "Web sources"):
+//! Links of a web source's lists that are not pages to fetch as they are (docs/sources.md "Web pages"):
 //! with `[source.releases]`, a repository link (`github.com/<owner>/<repo>`, or a Forgejo / Gitea host of
 //! `forgejo_hosts`) gives its newest releases from the release feed, one Markdown file each; with `[source.mediawiki]`,
 //! a Wikipedia link gives the article as plain text through the MediaWiki API (TextExtracts), and a category link

@@ -1,7 +1,7 @@
 //! The vectors of one namespace in memory, 8-bit with a range per dimension (the idea of faiss's SQ8): each
 //! dimension's minimum and maximum are learned from the vectors, and a component is stored as one of 256 steps
 //! between them, a quarter of float32. A fixed scale for all dimensions (x 127) left most steps unused, since the
-//! components of a unit vector with hundreds of dimensions are small, and lost recall (docs/architecture.md).
+//! components of a unit vector with hundreds of dimensions are small, and lost recall (docs/measurements.md).
 //!
 //! Search is exact (every vector compared); an ANN index comes when measurements call for one. The float16 copies
 //! in the database are the truth: the ranges are learned again from them when the namespace is opened, on

@@ -73,7 +73,7 @@ Answer: `{"namespace": "notes", "count": 273}` (chunks in the namespace afterwar
 - A chunk with an existing id is replaced. Text that did not change keeps its stored vector (no embedding call);
   only new or changed text is sent to the embedding API, in batches of `EMBED_BATCH`.
 - Each new chunk gets similarity edges to its `EDGE_NEIGHBOURS` nearest chunks with a cosine of at least
-  `EDGE_MIN` (search.md, "Similarity graph").
+  `EDGE_MIN` ([search.md](search.md#similarity-graph-and-graph-expansion)).
 - An empty `documents` list only reports the count.
 - `source` is free text shown with hits (a path, a URL).
 - A replaced chunk gets a new row id: the knowledge graph treats it as not extracted again.
@@ -218,12 +218,12 @@ from the database (after a failed write, or a count that does not match).
 ## Sources
 
 kurag-sync reads the sources file; the server never reads files. The screen's changes to the sources are kept on
-the server (`DATA_DIR/server.db`) and laid over the file by kurag-sync (configuration.md, "Sources on the screen").
+the server (`DATA_DIR/server.db`) and laid over the file by kurag-sync ([screen.md](screen.md#sources)).
 
 `PUT /sources` (kurag-sync, on every `run`, `status` and `shelves`): `{"sources": [{"name": "docs", "type": "dir",
 ...}], "walls": ["private"]}`, the sources of the file (with `<name>.local.toml`) as JSON. Every source needs a
 `name` of letters, digits, `_ . -`. It also carries `"tasukeai": [{"url", "job"}]`, the file's leases (no keys),
-from which the home page knows which tasukeai to show (configuration.md, "Machines on the home page"). The server
+from which the home page knows which tasukeai to show ([screen.md](screen.md#machines)). The server
 keeps the last one sent (the base) and answers as `GET /sources`.
 
 `GET /sources`:
@@ -297,7 +297,7 @@ saw and last read a file of the namespace, and the oldest and newest modificatio
 
 ## Schedule
 
-Whether a source is due is decided by kurag-sync (configuration.md, "The schedule"); the server keeps the queue of
+Whether a source is due is decided by kurag-sync ([sources.md](sources.md#schedule)); the server keeps the queue of
 runs asked for and what `kurag-sync work` last reported.
 
 `POST /sources/<name>/run`, body `{"minutes": 3}` or none: queue one run (404 for a source neither the file nor the
@@ -365,15 +365,18 @@ Errors are `{"detail": "message"}` with:
 
 ## Browser view
 
-With `UI_PASSWORD` set, `/ui` serves a read-only browser view (Basic login with `UI_USER` / `UI_PASSWORD`). Its
-pages are addressed as `/ui#/<page>/<id>` (for example `/ui#/graph/<ns>`). Its icon (`/ui/icon.svg`, also in the
-header) is a kura, a Japanese storehouse with white walls, with a book in the doorway: knowledge put in store. The graph page shows search, hub
-sections, sections linked to one and the text of a section, or the knowledge graph around an entity or a section
-(search.md, "The knowledge graph in the view"). Its JSON routes (`/ui/namespaces`, `/ui/search/<ns>`,
-`/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`, `/ui/kg/entities/<ns>`, `/ui/kg/around/<ns>`) are for that page and may change between versions; a section of a
-web page carries its `url` (its chunks' source), which the page's lists link to. The
-sources page uses `/ui/sources`, `/ui/sources/<name>`, `/ui/sources/<name>/files`, `/ui/roots` and `/ui/asks`, which
-are `GET /sources`, `PUT` and `DELETE /sources/<name>`, `GET /sources/<name>/files`, the roots above and the asks
-behind the page's login. The home page shows the machines kurag's work can go to (`/ui/machines`; `DELETE /ui/machines/leases/<id>` gives one
-of kurag's leases back, `POST /ui/machines/<name>/off` `{"note"?}` and `/on` turn a machine off and on for kurag's jobs; configuration.md, "Machines on the home page"). The sources page also lists the files searches have not returned (`/ui/unused`, `GET /unused`). The home page (the dashboard) and the jobs page use `/ui/jobs` and `/ui/freshness` (`GET /jobs`, `GET
-/freshness`).
+With `UI_PASSWORD` set, `/ui` serves the browser view (Basic login with `UI_USER` / `UI_PASSWORD`;
+[screen.md](screen.md)). Its pages are addressed as `/ui#/<page>/<id>`, for example `/ui#/graph/<namespace>`. Its icon
+(`/ui/icon.svg`) is a kura, a Japanese storehouse with white walls, with a book in the doorway: knowledge put in store.
+
+Its JSON routes lie under `/ui/` behind the same login. They are for that page and may change between versions; use the
+routes above from programs. Some have no counterpart above:
+
+| Route | Does |
+|---|---|
+| `POST /ui/search` | `/search`, not counted as a use of the files |
+| `GET /ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`, `/ui/search/<ns>` | the graph of similar sections |
+| `GET /ui/kg/entities/<ns>`, `/ui/kg/around/<ns>` | the knowledge graph around an entity or a section |
+| `GET /ui/settings` | the server's settings, without secrets |
+| `GET /ui/machines`, `POST /ui/machines/<name>/off` and `/on`, `DELETE /ui/machines/leases/<id>` | the machines kurag's work can go to |
+| `GET`, `PUT /ui/sources/<name>/toml`; `POST`, `DELETE /ui/roots` | described under "Sources" |

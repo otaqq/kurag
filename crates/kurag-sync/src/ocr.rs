@@ -1,4 +1,4 @@
-//! OCR for scanned PDFs (`[source.ocr]`, docs/configuration.md "OCR"). A PDF whose pages mostly have no text layer
+//! OCR for scanned PDFs (`[source.ocr]`, docs/sources.md "OCR of scanned PDFs"). A PDF whose pages mostly have no text layer
 //! (fewer than `split::MIN_PAGE_CHARS` letters, at least `share` of the pages) gets those pages read by an external
 //! command, one page at a time; PDFs with text keep pdftotext's text. Pages read are kept in
 //! `<data>/cache/ocr/<hash>.json` (until the file's size or time or the reader changes), so a book stopped by the

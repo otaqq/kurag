@@ -1,4 +1,4 @@
-//! A judge for borderline papers (`[source.papers.judge]`, docs/configuration.md "Web sources"): an LLM reads a
+//! A judge for borderline papers (`[source.papers.judge]`, docs/sources.md "Web pages"): an LLM reads a
 //! paper's title and abstract with a list of genres and their weights written by the user (`genres`, a file), puts
 //! the paper in one genre and scores how useful it is, 1 to 10. Papers scoring at least `take` are fetched like the
 //! others. The model is `[extract]`'s, on a machine leased from tasukeai (`[extract.lease]`, one slot, only when

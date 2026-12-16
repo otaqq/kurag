@@ -1,4 +1,4 @@
-//! Sources set on the screen (docs/architecture.md, "Sources on the screen"). kurag-sync reads the sources file
+//! Sources set on the screen (docs/architecture.md, "Sources: the file and the screen"). kurag-sync reads the sources file
 //! (TOML); the server never reads files. On every start kurag-sync sends its sources (the TOML, as JSON) with
 //! `PUT /sources` and gets back the changes made on the screen, which it lays over its TOML. The server keeps both in
 //! `DATA_DIR/server.db`: the last sources sent (the base, to show which value comes from the TOML) and one override

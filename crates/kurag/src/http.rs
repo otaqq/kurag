@@ -1,4 +1,4 @@
-//! The HTTP API (version 1, see docs/design.md "API"). Every route but `/health` and the graph view (`/ui`, own login) needs the `X-API-Key` header.
+//! The HTTP API (version 1, see docs/api.md). Every route but `/health` and the browser view (`/ui`, own login) needs the `X-API-Key` header.
 //! Database work runs on the blocking thread pool; embedding calls run before a namespace is locked.
 
 use std::sync::Arc;

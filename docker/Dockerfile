@@ -35,7 +35,7 @@ VOLUME /data
 EXPOSE 9650
 # distroless has no shell or curl: the binary asks its own /health
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s CMD ["/usr/local/bin/kurag", "health"]
-# API_KEY and EMBED_URL are required (README.md, "Settings")
+# API_KEY and EMBED_URL are required (docs/configuration.md)
 ENTRYPOINT ["/usr/local/bin/kurag"]
 
 # kurag-sync with what it calls: pdftotext (poppler-utils, poppler-data for Japanese and other CJK fonts' tables),

@@ -24,7 +24,7 @@ embed:
   existingSecret: ""
   secretKey: embed-api-key
 
-# Where nearest-neighbour search runs (README.md, "Settings"):
+# Where nearest-neighbour search runs (docs/configuration.md):
 #   memory  exact search over 8-bit vectors in kurag's memory (default)
 #   txtai   txtai's ANN (faiss): without url, the chart runs kurag-txtai next to kurag in the same Pod
 #   helixdb a HelixDB server: set url (e.g. http://helixdb:8080); run HelixDB yourself
