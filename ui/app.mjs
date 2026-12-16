@@ -456,11 +456,12 @@ function Machines() {
   const load = () => get("ui/machines").then(v => { setD(v); setErr(null); }, e => setErr(e.message));
   useEffect(() => { load(); const id = setInterval(load, 10000); return () => clearInterval(id); }, []);
   if (!d || d.machines === null) return null;  // no TASUKEAI_URL: kurag's work stays on this machine
+  if (d.error) return html`<h2>${t("machines")}</h2><p class="warn">${d.error}</p>`;  // tasukeai does not answer
   const give = (id) => send("DELETE", "ui/machines/leases/" + encodeURIComponent(id)).then(load, e => setErr(e.message));
   const turn = (m) => send("POST", "ui/machines/" + encodeURIComponent(m.name) + (m.off ? "/on" : "/off"), {}).then(load, e => { load(); setErr(e.message); });
   return html`<h2>${t("machines")}</h2>
     <p class="help">${t("machinesHelp", d.jobs.join(", "))}</p>
-    ${err || d.error ? html`<p class="warn">${err || d.error}</p>` : null}
+    ${err ? html`<p class="warn">${err}</p>` : null}
     <div class="mcards">${d.machines.map(m => {
       const mine = m.leases.filter(l => l.kurag), other = m.leases.filter(l => !l.kurag);
       const usable = Object.entries(m.jobs).filter(([, j]) => j.usable).map(([k]) => k);
