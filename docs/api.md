@@ -366,7 +366,8 @@ Errors are `{"detail": "message"}` with:
 ## Browser view
 
 With `UI_PASSWORD` set, `/ui` serves a read-only browser view (Basic login with `UI_USER` / `UI_PASSWORD`). Its
-pages are addressed as `/ui#/<page>/<id>` (for example `/ui#/graph/<ns>`). The graph page shows search, hub
+pages are addressed as `/ui#/<page>/<id>` (for example `/ui#/graph/<ns>`). Its icon (`/ui/icon.svg`, also in the
+header) is a kura, a Japanese storehouse with white walls, with a book in the doorway: knowledge put in store. The graph page shows search, hub
 sections, sections linked to one and the text of a section, or the knowledge graph around an entity or a section
 (search.md, "The knowledge graph in the view"). Its JSON routes (`/ui/namespaces`, `/ui/search/<ns>`,
 `/ui/hubs/<ns>`, `/ui/around/<ns>`, `/ui/section/<ns>`, `/ui/kg/entities/<ns>`, `/ui/kg/around/<ns>`) are for that page and may change between versions; a section of a

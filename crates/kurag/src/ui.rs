@@ -30,6 +30,7 @@ const INDEX: &str = include_str!("../../../ui/index.html");
 const APP: &str = include_str!("../../../ui/app.mjs");
 const GRAPH: &str = include_str!("../../../ui/graph.mjs");
 const STYLE: &str = include_str!("../../../ui/style.css");
+const ICON: &str = include_str!("../../../ui/icon.svg");
 const CYTOSCAPE: &str = include_str!("../../../ui/vendor/cytoscape.min.js");
 const PREACT: &str = include_str!("../../../ui/vendor/preact.mjs");
 const PREACT_HOOKS: &str = include_str!("../../../ui/vendor/preact-hooks.mjs");
@@ -45,6 +46,7 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             .route("/ui/app.mjs", get(|| file(APP, JS)))
             .route("/ui/graph.mjs", get(|| file(GRAPH, JS)))
             .route("/ui/style.css", get(|| file(STYLE, "text/css; charset=utf-8")))
+            .route("/ui/icon.svg", get(|| file(ICON, "image/svg+xml")))
             .route("/ui/vendor/cytoscape.min.js", get(|| file(CYTOSCAPE, JS)))
             .route("/ui/vendor/preact.mjs", get(|| file(PREACT, JS)))
             .route("/ui/vendor/preact-hooks.mjs", get(|| file(PREACT_HOOKS, JS)))

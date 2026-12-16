@@ -1290,7 +1290,7 @@ function App() {
   else body = html`<${Settings} />`;
   return html`
     <header class="top">
-      <a class="brand" href="#/home">kurag</a>
+      <a class="brand" href="#/home"><img src="ui/icon.svg" alt="" width="28" height="28" />kurag</a>
       <span class="where">${where}</span>
       <div class="settings">
         ${walls.length ? html`<label>${t("scope")} <select value=${scope} onChange=${e => { scope = e.target.value; storageSet("kurag.scope", scope); setScope(scope); }}>
