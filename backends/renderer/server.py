@@ -77,7 +77,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         for k, v in headers:
-            self.send_header(k, v)
+            # no line breaks: a value must not become another header
+            self.send_header(k, v.replace("\r", "").replace("\n", ""))
         self.end_headers()
         self.wfile.write(body)
 
