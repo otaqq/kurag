@@ -312,12 +312,25 @@ an import map points `preact` and `htm` at `ui/vendor/`). The frame is the same 
 
 Menu: Home, Search, Graph (Find); Sources, Namespaces (Knowledge); Jobs, Settings (Run). Home is the dashboard
 (below), Jobs the same job tables with more ended jobs, Namespaces lists them with a link to their graph, Graph is the graph view (search.md, "Graph
-view and section labels"), Sources lists the sources and edits one (below). Search and Settings are planned and say so. The footer shows the jobs running (and the silent ones) and the
+view and section labels"), Search shows what `/search` returns (below), Sources lists the sources and edits one
+(below). Settings is planned and says so. The footer shows the jobs running (and the silent ones) and the
 namespaces and chunks.
 
 The graph page keeps its own DOM: `ui/graph.mjs` exports `mount(el, { namespace, t, choose })`, which builds the
 page inside `el` and draws with Cytoscape.js; the frame mounts it, tells it when the address names another namespace
 (`show`), and is told when a namespace is picked inside it (`choose`, which rewrites the address).
+
+### Search on the screen
+
+What a client gets from `/search`, to read and to see why: the query, the namespaces (or any level above them), the
+mode, the number of chunks, the linked chunks to add and the knowledge graph steps; then each chunk with its scores,
+its namespace, its file or page, and a link to the graph drawn around its section (`#/graph/<namespace>/<section>`).
+
+- `POST /ui/search` takes the body of `/search` and runs the same search with `count: false`: looking is not a use of
+  the files (`/unused`).
+- The walls the header's scope does not open are sent as `exclude`, so a search over "all namespaces" stays in scope.
+- The address holds the search (`#/search/<q=...&ns=...>`, what differs from the defaults), so the back button and a
+  link give the same one again.
 
 ### Sources on the screen
 

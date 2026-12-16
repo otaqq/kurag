@@ -192,3 +192,15 @@ ul.val code.k { font-weight: 600; }
 .switch input:checked + .slider::before { transform: translateX(14px); }
 .switch input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .switch .slider, .switch .slider::before { transition: none; } }
+
+/* the search page */
+form.search { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+form.search button.x { border: 0; background: none; padding: 0 2px; color: inherit; }
+ol.hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; max-width: 1000px; }
+.hit { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 12px; }
+.hit-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.hit-n { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.4em; }
+.hit-name, .hit-src { overflow-wrap: anywhere; }
+.hit-scores { display: flex; flex-wrap: wrap; gap: 2px 14px; font-variant-numeric: tabular-nums; }
+.hit-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 4px; }
+.hit-text.cut { max-height: 9em; overflow: hidden; mask-image: linear-gradient(#000 65%, transparent); }

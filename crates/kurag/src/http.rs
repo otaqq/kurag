@@ -620,6 +620,12 @@ async fn search_route(State(app): S, Json(req): Json<Search>) -> Answer<Vec<Hit>
     .await
 }
 
+/// The search page's search: the same, never counted as a use of the files found (`/unused`).
+pub(crate) async fn search_ui(state: S, Json(mut req): Json<Search>) -> Answer<Vec<Hit>> {
+    req.count = false;
+    search_route(state, Json(req)).await
+}
+
 fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

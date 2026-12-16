@@ -17,6 +17,16 @@ const MSG = {
     lang: "Language", loading: "loading…", notYet: "Not built yet.",
     intro_home: "What kurag holds, and what it is doing.",
     intro_search: "Search one or more namespaces and read the chunks that come back.",
+    s_query: "What to look for", s_go: "Search", s_addNs: "Add a namespace…", s_allNs: "all namespaces",
+    s_hybrid: "hybrid", s_vector: "vector", s_text: "text",
+    s_help_hybrid: "Both searches, fused by rank", s_help_vector: "Cosine similarity of the embeddings: close in meaning", s_help_text: "Full-text search: the share of the query's terms found decides first",
+    s_limit: "Chunks", s_limitHelp: "How many chunks to return, before those added by links",
+    s_graph: "Add linked", s_graphHelp: "Add up to this many chunks linked to the ones found by similarity (0: none)",
+    s_min: "at least", s_minHelp: "Only follow links at least this similar",
+    s_kg: "Knowledge graph steps", s_kgHelp: "Walk this many steps from the entities named in the query, and fuse the chunks they are mentioned in (0: off)",
+    s_none: "Nothing found.", s_found: (n, s) => `${n} chunk(s) in ${s} s, best first. Searches here do not count as uses of the files.`,
+    s_score: "score", s_help_score: "What the order is by: the fused rank (hybrid), the cosine (vector) or the text score (text)",
+    s_via: (n) => `linked from ${n}`, s_viaOther: "linked", s_more: "Show all", s_less: "Show less",
     intro_graph: "A namespace drawn around one thing: its similar sections, or its knowledge graph (entities and their relations). Pick or search to draw what is around it.",
     intro_sources: "The folders and sites kurag-sync reads, and their options.",
     intro_namespaces: "The namespaces (shelves) on this server and how many chunks each holds.",
@@ -156,6 +166,16 @@ const MSG = {
     lang: "言語", loading: "読み込み中…", notYet: "まだ作っていません。",
     intro_home: "kurag が何を持っていて、今何をしているか。",
     intro_search: "1 つか複数の棚（namespace）を検索して、返ってきたチャンクを読む。",
+    s_query: "探すこと", s_go: "検索", s_addNs: "棚を足す…", s_allNs: "すべての棚",
+    s_hybrid: "hybrid", s_vector: "vector", s_text: "全文",
+    s_help_hybrid: "vector と全文の両方を、順位で合わせる", s_help_vector: "embedding の cosine 類似度: 意味が近いもの", s_help_text: "全文検索: 質問の語がどれだけ含まれるかで先に決まる",
+    s_limit: "件数", s_limitHelp: "返すチャンクの数（つながりで足す分の前）",
+    s_graph: "つながりで足す", s_graphHelp: "見つかったチャンクと似ているものを、最大この数まで足す（0: 足さない）",
+    s_min: "類似度の下限", s_minHelp: "これより似ているつながりだけをたどる",
+    s_kg: "ナレッジグラフの段数", s_kgHelp: "質問に出てくる entity からこの段数だけたどり、それが出てくるチャンクを合わせる（0: 使わない）",
+    s_none: "見つかりませんでした。", s_found: (n, s) => `${n} 件、${s} 秒。良い順。ここでの検索は、ファイルの使われ方には数えません。`,
+    s_score: "score", s_help_score: "並び順の元: 順位を合わせた点（hybrid）、cosine（vector）、全文の点（全文）",
+    s_via: (n) => `${n} とのつながり`, s_viaOther: "つながり", s_more: "全部見る", s_less: "たたむ",
     intro_graph: "棚を 1 つのもののまわりで描く: 似た節（section）か、知識グラフ（実体（entity）とその関係）。選ぶか検索すると、まわりを描く。",
     intro_sources: "kurag-sync が読むフォルダとサイト、その設定。",
     intro_namespaces: "このサーバーの棚（namespace）と、それぞれのチャンクの数。",
@@ -326,7 +346,8 @@ const PAGES = NAV.flatMap(([, p]) => p);
 
 function route() {
   const p = location.hash.replace(/^#\/?/, "").split("/");
-  return { name: PAGES.includes(p[0]) || p[0] === "addsrc" ? p[0] : "home", id: p[1] ? decodeURIComponent(p[1]) : null };
+  const part = (i) => p[i] ? decodeURIComponent(p[i]) : null;
+  return { name: PAGES.includes(p[0]) || p[0] === "addsrc" ? p[0] : "home", id: part(1), sub: part(2) };
 }
 
 const fmt = (n) => n.toLocaleString(lang);
@@ -502,17 +523,106 @@ function Namespaces({ ns }) {
   </table></div>`;
 }
 
+// ---- search: what clients get from /search, to read. The address holds the search (#/search/<q=...&ns=...>), so the
+// back button and a link give the same one again
+const SEARCH = { q: "", mode: "hybrid", limit: "10", graph: "0", min: "0.75", kg: "0" };
+const MODES = ["hybrid", "vector", "text"];
+// Every level that holds namespaces, with the chunks under it
+function levels(ns) {
+  const out = {};
+  for (const [a, n] of Object.entries(ns)) {
+    const ps = a.split(".");
+    ps.forEach((_, i) => { const p = ps.slice(0, i + 1).join("."); out[p] = (out[p] || 0) + n; });
+  }
+  return Object.entries(out).sort(([a], [b]) => a < b ? -1 : 1);
+}
+function readSearch(id) {
+  const p = new URLSearchParams(id), f = { ns: p.getAll("ns") };
+  for (const [k, v] of Object.entries(SEARCH)) f[k] = p.get(k) ?? v;
+  return f;
+}
+function Search({ id, ns, walls }) {
+  const [f, setF] = useState(readSearch(id)), [r, setR] = useState(null), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
+  const turn = useRef(0);
+  const run = (x) => {
+    const mine = ++turn.current, t0 = performance.now();
+    setBusy(true);
+    send("POST", "ui/search", {
+      query: x.q, mode: x.mode, limit: +x.limit, graph: +x.graph, min_weight: +x.min, kg: x.mode === "hybrid" ? +x.kg : 0,
+      namespaces: x.ns.length ? x.ns : null, exclude: walls.filter(w => w !== scope),  // the walls the header does not open
+    }).then(hits => { if (mine === turn.current) { setR({ hits, secs: (performance.now() - t0) / 1000 }); setErr(null); } },
+      e => { if (mine === turn.current) { setR(null); setErr(e.message); } })
+      .finally(() => { if (mine === turn.current) setBusy(false); });
+  };
+  useEffect(() => {
+    const x = readSearch(id);
+    setF(x);
+    if (x.q) run(x); else { turn.current++; setR(null); setErr(null); setBusy(false); }
+  }, [id, scope]);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const go = (e) => {
+    e.preventDefault();
+    const q = f.q.trim();
+    if (!q) return;
+    const p = new URLSearchParams({ q });
+    for (const a of f.ns) p.append("ns", a);
+    for (const [k, v] of Object.entries(SEARCH)) if (k !== "q" && f[k] !== v) p.set(k, f[k]);
+    if (p.toString() === id) run(readSearch(id)); else location.hash = "#/search/" + encodeURIComponent(p);
+  };
+  const num = (k, label, help, min, max, step) => html`<label title=${help}>${label}
+    <input type="number" min=${min} max=${max} step=${step} value=${f[k]} onInput=${set(k)} required style="width:5em" /></label>`;
+  return html`<form class="search" onSubmit=${go}>
+      <div class="row-form"><input type="search" class="grow" autofocus placeholder=${t("s_query")} aria-label=${t("s_query")} value=${f.q} onInput=${set("q")} />
+        <button disabled=${busy || !f.q.trim()}>${busy ? "…" : t("s_go")}</button></div>
+      <div class="row-form">
+        <select aria-label=${t("s_addNs")} value="" onChange=${e => { const a = e.target.value; e.target.value = ""; if (a) setF({ ...f, ns: [...f.ns.filter(x => x !== a), a] }); }}>
+          <option value="">${t("s_addNs")}</option>
+          ${levels(ns).map(([a, n]) => html`<option value=${a}>${a} (${fmt(n)})</option>`)}
+        </select>
+        ${f.ns.length ? f.ns.map(a => html`<span class="chip on">${a} <button type="button" class="x" title=${t("remove")} aria-label=${`${t("remove")} ${a}`}
+          onClick=${() => setF({ ...f, ns: f.ns.filter(x => x !== a) })}>×</button></span>`) : html`<span class="muted small">${t("s_allNs")}</span>`}
+      </div>
+      <div class="row-form small">
+        <span class="seg">${MODES.map(m => html`<button type="button" class=${f.mode === m ? "on" : ""} aria-pressed=${f.mode === m} title=${t("s_help_" + m)} onClick=${() => setF({ ...f, mode: m })}>${t("s_" + m)}</button>`)}</span>
+        ${num("limit", t("s_limit"), t("s_limitHelp"), 1, 100, 1)}
+        ${num("graph", t("s_graph"), t("s_graphHelp"), 0, 100, 1)}
+        ${+f.graph ? num("min", t("s_min"), t("s_minHelp"), 0, 1, 0.01) : null}
+        ${f.mode === "hybrid" ? num("kg", t("s_kg"), t("s_kgHelp"), 0, 3, 1) : null}
+      </div>
+    </form>
+    ${err ? html`<p class="warn">${err}</p>` : null}
+    ${!r ? null : !r.hits.length ? html`<p class="empty">${t("s_none")}</p>` : html`
+      <p class="help">${t("s_found", r.hits.length, r.secs.toFixed(2))}</p>
+      <ol class="hits">${r.hits.map((h, i) => html`<${Hit} key=${h.namespace + " " + h.id} h=${h} n=${i + 1} hits=${r.hits} />`)}</ol>`}`;
+}
+function Hit({ h, n, hits }) {
+  const [all, setAll] = useState(false);
+  // <source>:<path>#<heading or page>#<n>
+  const section = h.id.replace(/#[^#]*$/, ""), [file, ...name] = section.replace(/^[^:]*:/, "").split("#");
+  const web = /^https?:\/\//.test(h.source), via = h.via ? hits.findIndex(x => x.id === h.via) + 1 : 0, long = h.text.length > 400;
+  const score = (k, v, d) => v === undefined ? null : html`<span title=${t("s_help_" + k)}>${t("s_" + k)} <b>${v.toFixed(d)}</b></span>`;
+  return html`<li class="hit">
+    <div class="hit-head"><span class="hit-n">${n}</span>
+      <b class="hit-name">${name.join("#") || file.split("/").pop()}</b><span class="chip">${h.namespace}</span>
+      ${h.via ? html`<span class="chip on">${via ? t("s_via", via) : t("s_viaOther")}</span>` : null}
+      <span class="grow"></span><a href=${`#/graph/${encodeURIComponent(h.namespace)}/${encodeURIComponent(section)}`}>${t("openGraph")}</a></div>
+    <div class="small muted hit-src">${web ? html`<a href=${h.source} target="_blank" rel="noopener noreferrer">${h.source}</a>` : file}</div>
+    <div class="small muted hit-scores">${score("score", h.score, 4)}${score("vector", h.vector_score, 3)}${score("text", h.text_score, 3)}</div>
+    <div class=${"hit-text" + (long && !all ? " cut" : "")}>${h.text}</div>
+    ${long ? html`<button class="small" onClick=${() => setAll(!all)}>${t(all ? "s_less" : "s_more")}</button>` : null}</li>`;
+}
+
 // The graph page keeps its own DOM (graph.mjs); this only mounts it, and tells it when the address names a namespace
-function Graph({ id, walls }) {
+function Graph({ id, sub, walls }) {
   const el = useRef(null), view = useRef(null);
   useEffect(() => {
     view.current = mount(el.current, {
-      namespace: id, t, visible: (a) => inScope(wallOf(a, walls)),
+      namespace: id, section: sub, t, visible: (a) => inScope(wallOf(a, walls)),
       choose: (a) => { if (route().id !== a) location.replace("#/graph/" + encodeURIComponent(a)); },
     });
     return () => view.current.destroy();
   }, [lang, scope, walls.join()]);
-  useEffect(() => { if (id) view.current.show(id); }, [id]);
+  useEffect(() => { if (id) view.current.show(id, sub); }, [id, sub]);
   return html`<div class="graph-page" ref=${el}></div>`;
 }
 
@@ -1103,6 +1213,9 @@ function Footer({ ns, jobs, walls, src }) {
     <span class="grow"></span><span>${t("nsCount")} ${fmt(n)}</span><span>${t("chunkCount")} ${fmt(chunks)}</span></footer>`;
 }
 
+// What the address names after the page, for the header and the window's title
+const idText = (r) => !r.id ? "" : r.name === "addsrc" ? t("kind_" + r.id) : r.name === "search" ? new URLSearchParams(r.id).get("q") || "" : r.id;
+
 function App() {
   const [r, setR] = useState(route());
   const [, setLang] = useState(lang);
@@ -1123,14 +1236,15 @@ function App() {
     const id = setInterval(go, 5000);
     return () => clearInterval(id);
   }, []);
-  useEffect(() => { document.documentElement.lang = lang; document.title = "kurag · " + t(r.name) + (r.id ? " · " + (r.name === "addsrc" ? t("kind_" + r.id) : r.id) : ""); });
+  const where = t(r.name) + (idText(r) ? " · " + idText(r) : "");
+  useEffect(() => { document.documentElement.lang = lang; document.title = "kurag · " + where; });
 
-  const where = t(r.name) + (r.id ? " · " + (r.name === "addsrc" ? t("kind_" + r.id) : r.id) : "");
   const walls = s.src ? s.src.walls : [];
   const ns = s.ns && visibleNs(s.ns, walls);
   let body = null;
   if (!s.ns || !s.src) body = html`<p class="muted">${t("loading")}</p>`;
-  else if (r.name === "graph") body = html`<${Graph} id=${r.id} walls=${walls} />`;
+  else if (r.name === "graph") body = html`<${Graph} id=${r.id} sub=${r.sub} walls=${walls} />`;
+  else if (r.name === "search") body = html`<${Search} id=${r.id || ""} ns=${ns} walls=${walls} />`;
   else if (r.name === "home") body = html`<${Home} ns=${ns} jobs=${jobs} walls=${walls} src=${s.src} />`;
   else if (r.name === "jobs") body = html`<p class="help">${t("jobsHelp")}</p><${ExtractSchedule} jobs=${jobs} walls=${walls} /><${JobTables} jobs=${jobs} walls=${walls} src=${s.src} recentMax=${200} />`;
   else if (r.name === "namespaces") body = html`<${Namespaces} ns=${ns} />`;

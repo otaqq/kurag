@@ -50,6 +50,7 @@ pub fn router(app: Arc<App>) -> Option<Router<Arc<App>>> {
             .route("/ui/vendor/preact-hooks.mjs", get(|| file(PREACT_HOOKS, JS)))
             .route("/ui/vendor/htm.mjs", get(|| file(HTM, JS)))
             .route("/ui/namespaces", get(namespaces))
+            .route("/ui/search", axum::routing::post(crate::http::search_ui))
             .route("/ui/search/{namespace}", get(search))
             .route("/ui/hubs/{namespace}", get(hubs))
             .route("/ui/around/{namespace}", get(around))
