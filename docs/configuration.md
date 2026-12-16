@@ -539,9 +539,10 @@ key_env = "TASUKEAI_API_KEY"        # if tasukeai needs a key
 Options on the command line win. `--api-bases-file` reads the bases from a file before every batch ("URL" or "URL 2"
 per line, `#` comments), so a caller can take machines out of a running extraction or add them. Each chunk's text is
 cut at 6,000 characters; an answer may hold at most 15 entities and 20 relations; a request waits up to 300 s and is
-retried after 15 and 60 s when the API cannot be reached or answers 5xx. When the server stopped a model that
-repeated itself (Ollama: "token repeat limit reached"; seen on the index page of a book, a bare list of terms), the
-chunk is asked once more at temperature 0.7: at 0 the same text repeats again, in every run. A
+retried after 15 and 60 s when the API cannot be reached or answers 5xx. A chunk is asked once more at temperature 0.7
+when the server stopped a model that repeated itself (Ollama: "token repeat limit reached"; seen on the index page of a
+book, a bare list of terms) or when the answer is not JSON (seen with a schema too: gemma4 ended the answer inside a
+string, its closing quote forgotten): at 0 the same text fails the same way again, in every run. A
 model that thinks before it answers needs `reasoning_effort = "none"`: gemma4:12b-it-qat did not finish one chunk in
 300 s without it. Measured with it on 7 chunks on a 16 GB Apple silicon machine (2026-12): 65 s per chunk against 73 s
 for gemma3:12b, 71 relations each, of which 4 against 19 named something not in the answer's entities. A chunk counts as done once its result is on the server, so a stopped run goes on where it

@@ -53,9 +53,9 @@ pub const MAX_RELATIONS: usize = 20;
 pub const TIMEOUT: u64 = 300;
 /// seconds to wait before the 2nd and 3rd try when the model's machine refuses or fails (restarting)
 pub const RETRIES: [u64; 2] = [15, 60];
-/// The one more try for a chunk on which the model repeated itself: at 0 it would do the same again. Measured with
-/// gemma3:12b on the index page of a book: 0 and 0.3 repeat, 0.7 answers.
-pub const REPEATS_TEMPERATURE: f64 = 0.7;
+/// The one more try for a chunk on which the model repeated itself or whose answer is not JSON: at 0 it would do the
+/// same again, in every run. Measured with gemma3:12b on the index page of a book: 0 and 0.3 repeat, 0.7 answers.
+pub const SECOND_TEMPERATURE: f64 = 0.7;
 
 /// How the answer is held to JSON: `schema` (response_format json_schema with item and length limits: a model that
 /// starts repeating itself has to close the JSON), `object` (json_object) or `none`.
@@ -329,7 +329,7 @@ pub struct Chunk {
 }
 
 /// One chunk: the model's answer, parsed, and the seconds it took. `Unreachable` is tried again after each of
-/// `retries` seconds, `Repeats` once, at once, at a higher temperature.
+/// `retries` seconds, `Repeats` and an answer that is not JSON once, at once, at a higher temperature.
 pub fn extract_one(model: &dyn Model, chunk: &Chunk, retries: &[u64]) -> Result<(Value, f64), String> {
     let text: String = chunk.text.chars().take(MAX_TEXT).collect();
     let mut waits = retries.iter();
@@ -337,7 +337,15 @@ pub fn extract_one(model: &dyn Model, chunk: &Chunk, retries: &[u64]) -> Result<
     loop {
         let started = Instant::now();
         match model.chat(PROMPT, &text, temperature) {
-            Ok(answer) => return parse(&answer, &chunk.id).map(|r| (r, started.elapsed().as_secs_f64())),
+            Ok(answer) => match parse(&answer, &chunk.id) {
+                Ok(r) => return Ok((r, started.elapsed().as_secs_f64())),
+                // seen with a schema too: the answer ends inside a string, its closing quote forgotten
+                Err(e) if temperature == 0.0 => {
+                    temperature = SECOND_TEMPERATURE;
+                    log(&format!("{}: {e}, once more at temperature {temperature}", chunk.id));
+                }
+                Err(e) => return Err(e),
+            },
             Err(CallError::Unreachable(e)) => match waits.next() {
                 Some(&wait) => {
                     log(&format!(
@@ -349,7 +357,7 @@ pub fn extract_one(model: &dyn Model, chunk: &Chunk, retries: &[u64]) -> Result<
                 None => return Err(format!("unreachable: {e}")),
             },
             Err(CallError::Repeats(_)) if temperature == 0.0 => {
-                temperature = REPEATS_TEMPERATURE;
+                temperature = SECOND_TEMPERATURE;
                 log(&format!(
                     "{}: the model repeats itself, once more at temperature {temperature}",
                     chunk.id
@@ -800,6 +808,7 @@ mod tests {
                 )),
                 Some("always repeats") => Err(CallError::Repeats("again".into())),
                 Some("bad") => Ok("not json".into()),
+                Some("cut") if temperature == 0.0 => Ok(r#"{"entities": [{"name": "A"#.into()),
                 Some("http") => Err(CallError::Failed("HTTP 400".into())),
                 _ => Ok(r#"{"entities": [{"name": "A", "type": "concept"}, {"name": "B"}], "relations": [{"source": "A", "target": "B", "type": "uses"}]}"#.into()),
             }
@@ -893,7 +902,13 @@ mod tests {
         assert!(extract_one(&f, &c, &[0, 0]).is_err());
         assert_eq!(f.asked.lock().unwrap().len(), 1); // a timeout is not tried again
         // a model that repeats itself: once more at another temperature, no more than that
-        for (kind, ok) in [("repeats", true), ("always repeats", false)] {
+        // and so for an answer that is not JSON
+        for (kind, ok) in [
+            ("repeats", true),
+            ("always repeats", false),
+            ("cut", true),
+            ("bad", false),
+        ] {
             f.asked.lock().unwrap().clear();
             f.fail.insert("t".into(), kind);
             assert_eq!(extract_one(&f, &c, &[0, 0]).is_ok(), ok);
@@ -923,7 +938,7 @@ mod tests {
         .unwrap();
         assert_eq!(code, 1); // one chunk failed
         assert_eq!(srv.done.lock().unwrap().len(), 4);
-        assert_eq!(f.asked.lock().unwrap().iter().filter(|t| *t == "text 3").count(), 1); // not asked again in the run
+        assert_eq!(f.asked.lock().unwrap().iter().filter(|t| *t == "text 3").count(), 2); // twice (extract_one), not asked again in the run
         assert_eq!(srv.upserts.lock().unwrap()[0]["relations"].as_array().unwrap().len(), 1);
 
         let srv = server(5);
