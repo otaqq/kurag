@@ -100,6 +100,8 @@ the release notes.
 | `ci.yml` | push to main, pull requests | fmt, clippy, unit tests; contract tests against a fresh server with fake-embed; both images (and `--version`, `import server`); the chart (lint, render with every option on, kubeconform, version check); tests and the image on arm64 (GitHub only) |
 | `release.yml` | tag `v*.*.*` | as above (GitHub only) |
 | `security.yml` | push to main, pull requests, weekly | Trivy on both images and the repository, cargo-audit on `Cargo.lock`; on GitHub as code-scanning results, on other forges as an issue |
+| CodeQL (default setup, extended queries; set in the repository's settings on GitHub, no file here) | push to main, pull requests, weekly | Rust, JavaScript, Python and the workflows themselves; results under code scanning |
 
 The jobs that need GitHub (arm64 runners, ghcr.io) check `github.server_url`, so the same workflows can run on a
-Forgejo or Gitea runner.
+Forgejo or Gitea runner. Actions not made by GitHub are pinned to a commit, with the version in a comment: a tag can be
+moved to other code. To raise one, take the commit of the new version's tag.

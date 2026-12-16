@@ -57,7 +57,11 @@ class Index:
     """One namespace: txtai's ANN (ids 0, 1, 2 ... in the order added) and kurag's row id of each."""
 
     def __init__(self, name: str):
-        self.dir = DATA / name
+        data = os.path.realpath(DATA)
+        path = os.path.realpath(os.path.join(data, name))
+        if not path.startswith(data + os.sep):  # NAME allows no / or .., this holds even if it changes
+            raise ValueError(f"not a namespace: {name}")
+        self.dir = Path(path)
         self.ann, self.vids, self.dirty = None, np.zeros(0, dtype=np.int64), False
         self.pending: list[tuple[list[int], np.ndarray]] = []
         meta = self.dir / "meta.json"
@@ -162,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         m = re.fullmatch(r"/ns/([^/]+)/(count|clear|add|build|remove|search)", self.path)
-        if not m or not NAME.match(m.group(1)):
+        if not m or not NAME.fullmatch(m.group(1)):
             return self.reply(404, {"detail": "not found"})
         name, op = m.groups()
         try:
